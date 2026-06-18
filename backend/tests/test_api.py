@@ -87,6 +87,27 @@ def test_chat_adjusts_roi_from_prompt():
     assert proposed["width"] > 200
 
 
+def test_segment_returns_regions():
+    r = client.post("/api/segment", json={"image_width": 1200, "image_height": 600})
+    assert r.status_code == 200
+    segs = r.json()["segments"]
+    assert len(segs) >= 2
+    assert segs[0]["is_roi"] is True
+    assert len(segs[0]["points"]) >= 8
+
+
+def test_chat_returns_segment_op():
+    r = client.post(
+        "/api/chat",
+        json={"message": "2번 영역을 'tab'으로 이름 변경", "stage": "await_region"},
+    )
+    body = r.json()
+    assert body["segment_op"] is not None
+    assert body["segment_op"]["op"] == "rename"
+    assert body["segment_op"]["target_id"] == 2
+    assert body["segment_op"]["name"] == "tab"
+
+
 def test_detect_returns_heatmap_and_defects():
     roi = {"shape": "rect", "x": 50, "y": 50, "width": 150, "height": 150}
     files = {"image": ("test.png", _png_bytes(), "image/png")}

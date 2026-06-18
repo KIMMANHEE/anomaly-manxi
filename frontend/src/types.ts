@@ -62,6 +62,26 @@ export interface DetectResult {
   defects: Defect[];
 }
 
+/** 자동 분할된 한 영역. 이름/ROI여부는 사용자가 부여한다. */
+export interface SegmentRegion {
+  id: number;
+  name: string;
+  is_roi: boolean;
+  points: Point[];
+  color: string;
+}
+
+/** 채팅으로 지시한 세그먼트 조작(백엔드 파싱 결과) */
+export interface SegmentOp {
+  target_id: number;
+  op: "adjust" | "rename" | "reclassify";
+  dx: number;
+  dy: number;
+  scale: number;
+  name: string | null;
+  is_roi: boolean | null;
+}
+
 export const emptyRoi = (): Roi => ({
   shape: "rect",
   x: 0,

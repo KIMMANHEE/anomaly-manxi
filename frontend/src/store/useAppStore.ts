@@ -5,6 +5,8 @@ import type {
   DetectResult,
   LoadedImage,
   Roi,
+  SegmentOp,
+  SegmentRegion,
 } from "../types";
 
 export type ImageSlot = "inspection" | "training";
@@ -22,6 +24,10 @@ interface AppState {
   detect: DetectResult | null;
   selectedDefectId: number | null;
 
+  // 다중 영역 세그먼트
+  segments: SegmentRegion[];
+  selectedSegmentId: number | null;
+
   // 대화
   messages: ChatMessage[];
   stage: ChatStage;
@@ -36,6 +42,11 @@ interface AppState {
   setRoiConfirmed: (v: boolean) => void;
   setDetect: (d: DetectResult | null) => void;
   selectDefect: (id: number | null) => void;
+
+  setSegments: (segs: SegmentRegion[]) => void;
+  selectSegment: (id: number | null) => void;
+  updateSegment: (id: number, patch: Partial<SegmentRegion>) => void;
+  applySegmentOp: (op: SegmentOp) => void;
 
   pushMessage: (m: ChatMessage) => void;
   setStage: (s: ChatStage) => void;
@@ -61,6 +72,9 @@ export const useAppStore = create<AppState>((set) => ({
   roiConfirmed: false,
   detect: null,
   selectedDefectId: null,
+
+  segments: [],
+  selectedSegmentId: null,
 
   messages: [INITIAL_GREETING],
   stage: "await_region",
@@ -98,6 +112,36 @@ export const useAppStore = create<AppState>((set) => ({
   setDetect: (d) => set({ detect: d }),
   selectDefect: (id) => set({ selectedDefectId: id }),
 
+  setSegments: (segs) => set({ segments: segs, selectedSegmentId: null }),
+  selectSegment: (id) => set({ selectedSegmentId: id }),
+  updateSegment: (id, patch) =>
+    set((s) => ({
+      segments: s.segments.map((seg) =>
+        seg.id === id ? { ...seg, ...patch } : seg,
+      ),
+    })),
+  applySegmentOp: (op) =>
+    set((s) => ({
+      segments: s.segments.map((seg) => {
+        if (seg.id !== op.target_id) return seg;
+        if (op.op === "rename") {
+          return { ...seg, name: op.name ?? seg.name };
+        }
+        if (op.op === "reclassify") {
+          return { ...seg, is_roi: op.is_roi ?? seg.is_roi };
+        }
+        // adjust: 중심 기준 스케일 + 평행이동
+        const cx = seg.points.reduce((a, p) => a + p.x, 0) / seg.points.length;
+        const cy = seg.points.reduce((a, p) => a + p.y, 0) / seg.points.length;
+        const points = seg.points.map((p) => ({
+          x: cx + (p.x - cx) * op.scale + op.dx,
+          y: cy + (p.y - cy) * op.scale + op.dy,
+        }));
+        return { ...seg, points };
+      }),
+      selectedSegmentId: op.target_id,
+    })),
+
   pushMessage: (m) => set((s) => ({ messages: [...s.messages, m] })),
   setStage: (stage) => set({ stage }),
   setBusy: (busy) => set({ busy }),
@@ -110,6 +154,8 @@ export const useAppStore = create<AppState>((set) => ({
       roiConfirmed: false,
       detect: null,
       selectedDefectId: null,
+      segments: [],
+      selectedSegmentId: null,
       busy: false,
     }),
 }));

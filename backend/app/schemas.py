@@ -59,6 +59,8 @@ class ChatResponse(BaseModel):
     next_stage: ChatStage
     # 어시스턴트가 제안하는 ROI(있을 때만)
     proposed_roi: Roi | None = None
+    # 채팅으로 지시한 세그먼트 조작(있을 때만) — 프런트가 해당 세그먼트에 적용
+    segment_op: "SegmentOp | None" = None
 
 
 # --------------------------------------------------------------------------- #
@@ -89,6 +91,40 @@ class RoiAutoResponse(BaseModel):
 
 
 # --------------------------------------------------------------------------- #
+# /api/segment  (검사 이미지 로드 시 다중 영역 자동 분할 — Phase 1 mock)
+# --------------------------------------------------------------------------- #
+class SegmentRegion(BaseModel):
+    """자동 분할된 한 영역. 이름/ROI여부는 사용자가 부여한다."""
+
+    id: int                       # 인덱스 (1,2,3…)
+    name: str = ""                # 사용자 지정 이름(초기엔 빈 값 → 인덱스로 표시)
+    is_roi: bool = True           # True=ROI, False=Background(not ROI)
+    points: list[Point] = Field(default_factory=list)  # 영역 윤곽(이미지 픽셀)
+    color: str = "#38bdf8"        # 표시 색상
+
+
+class SegmentRequest(BaseModel):
+    image_width: int
+    image_height: int
+
+
+class SegmentResponse(BaseModel):
+    segments: list[SegmentRegion]
+    note: str
+
+
+# 채팅으로 지시한 세그먼트 조작 명령(룰베이스 파싱 결과)
+class SegmentOp(BaseModel):
+    target_id: int
+    op: Literal["adjust", "rename", "reclassify"]
+    dx: float = 0.0               # adjust: 평행이동(px)
+    dy: float = 0.0
+    scale: float = 1.0            # adjust: 중심 기준 스케일
+    name: str | None = None       # rename
+    is_roi: bool | None = None    # reclassify
+
+
+# --------------------------------------------------------------------------- #
 # /api/detect
 # --------------------------------------------------------------------------- #
 class DefectMeasurements(BaseModel):
@@ -114,3 +150,7 @@ class DetectResponse(BaseModel):
     heatmap_width: int
     heatmap_height: int
     defects: list[Defect]
+
+
+# ChatResponse가 뒤에 정의된 SegmentOp를 forward ref로 참조하므로 재구성
+ChatResponse.model_rebuild()

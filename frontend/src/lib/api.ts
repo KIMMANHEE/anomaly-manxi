@@ -1,4 +1,10 @@
-import type { ChatStage, DetectResult, Roi } from "../types";
+import type {
+  ChatStage,
+  DetectResult,
+  Roi,
+  SegmentOp,
+  SegmentRegion,
+} from "../types";
 
 export interface ChatApiRequest {
   message: string;
@@ -12,6 +18,7 @@ export interface ChatApiResponse {
   reply: string;
   next_stage: ChatStage;
   proposed_roi: Roi | null;
+  segment_op: SegmentOp | null;
 }
 
 export async function postChat(req: ChatApiRequest): Promise<ChatApiResponse> {
@@ -58,6 +65,24 @@ export async function postRoiAuto(
     body: JSON.stringify({ image_width, image_height }),
   });
   if (!r.ok) throw new Error(`roi/auto 실패: ${r.status}`);
+  return r.json();
+}
+
+export interface SegmentApiResponse {
+  segments: SegmentRegion[];
+  note: string;
+}
+
+export async function postSegment(
+  image_width: number,
+  image_height: number,
+): Promise<SegmentApiResponse> {
+  const r = await fetch("/api/segment", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ image_width, image_height }),
+  });
+  if (!r.ok) throw new Error(`segment 실패: ${r.status}`);
   return r.json();
 }
 

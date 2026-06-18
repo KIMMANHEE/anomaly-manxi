@@ -1,22 +1,27 @@
 import { useEffect, useRef, useState } from "react";
-import type Konva from "konva";
 import {
   Circle,
   Image as KonvaImage,
   Layer,
   Line,
-  Rect,
   Stage,
-  Transformer,
+  Text,
 } from "react-konva";
-import { postDetect, postRoiAuto, postRoiRefine } from "../lib/api";
+import { postDetect, postSegment } from "../lib/api";
 import { useHtmlImage } from "../lib/useHtmlImage";
 import { useSize } from "../lib/useSize";
 import { useZoomPan } from "../lib/useZoomPan";
 import { useAppStore } from "../store/useAppStore";
-import { emptyRoi, type Point } from "../types";
+import { emptyRoi, type Point, type SegmentRegion } from "../types";
 
-type Mode = "rect" | "polygon" | "move";
+type Mode = "select" | "move";
+
+const centroid = (pts: Point[]): Point => {
+  if (pts.length === 0) return { x: 0, y: 0 };
+  const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+  const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+  return { x: cx, y: cy };
+};
 
 export default function RoiViewer() {
   const inspectionImages = useAppStore((s) => s.inspectionImages);
@@ -24,8 +29,11 @@ export default function RoiViewer() {
   const selected =
     inspectionImages.find((i) => i.id === selectedId) ?? null;
 
-  const roi = useAppStore((s) => s.roi);
-  const setRoi = useAppStore((s) => s.setRoi);
+  const segments = useAppStore((s) => s.segments);
+  const setSegments = useAppStore((s) => s.setSegments);
+  const selectedSegmentId = useAppStore((s) => s.selectedSegmentId);
+  const selectSegment = useAppStore((s) => s.selectSegment);
+  const updateSegment = useAppStore((s) => s.updateSegment);
   const roiConfirmed = useAppStore((s) => s.roiConfirmed);
   const setRoiConfirmed = useAppStore((s) => s.setRoiConfirmed);
   const setDetect = useAppStore((s) => s.setDetect);
@@ -36,68 +44,38 @@ export default function RoiViewer() {
 
   const htmlImg = useHtmlImage(selected?.url ?? null);
   const { ref: wrapRef, size } = useSize();
-  const [mode, setMode] = useState<Mode>("rect");
-  const [drawing, setDrawing] = useState(false);
+  const [mode, setMode] = useState<Mode>("select");
 
-  const rectRef = useRef<Konva.Rect | null>(null);
-  const trRef = useRef<Konva.Transformer | null>(null);
-
-  // 줌/팬 (Stage 단위) — 다른 뷰어와 동일한 휠 줌
   const { view, reset, onWheel, onDragEnd } = useZoomPan();
   useEffect(() => {
-    if (selected) {
-      reset(selected.width, selected.height, size.width, size.height);
-    }
+    if (selected) reset(selected.width, selected.height, size.width, size.height);
   }, [selected, size.width, size.height, reset]);
 
-  // 화면 좌표 → 이미지 픽셀 좌표 (Stage 줌/팬 역변환)
-  const toImage = (sx: number, sy: number): Point => ({
-    x: (sx - view.x) / view.scale,
-    y: (sy - view.y) / view.scale,
-  });
+  // 검사 이미지 로드 시 자동 분할 (Phase 1 mock). 이미지 1회 가드.
+  const autoSegDoneFor = useRef<string | null>(null);
+  const runSegment = async (img: typeof selected) => {
+    if (!img) return;
+    setBusy(true);
+    try {
+      const res = await postSegment(img.width, img.height);
+      setSegments(res.segments);
+      pushMessage({
+        role: "assistant",
+        content:
+          "이미지를 자동 분할했습니다. 각 영역(색상/번호)을 클릭해 이름을 정하고 ROI/Background를 지정하세요. 채팅으로 '1번을 tab으로 변경', '3번은 background야'처럼 지시할 수도 있습니다.",
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
 
-  // 검사 이미지가 로드되면 VLM이 대략적인 ROI를 자동 설정 (Phase 1 placeholder)
-  const autoRoiDoneFor = useRef<string | null>(null);
   useEffect(() => {
     if (!selected) return;
-    if (autoRoiDoneFor.current === selected.id) return;
-    if (roi) {
-      // 이미 ROI가 있으면(직접 그렸거나 이전 자동설정) 덮어쓰지 않는다
-      autoRoiDoneFor.current = selected.id;
-      return;
-    }
-    autoRoiDoneFor.current = selected.id;
-    let active = true;
-    (async () => {
-      try {
-        const res = await postRoiAuto(selected.width, selected.height);
-        if (!active) return;
-        setRoi(res.roi);
-        pushMessage({
-          role: "assistant",
-          content:
-            "이미지를 분석해 대략적인 ROI를 자동 설정했습니다. 채팅으로 '오른쪽으로', '더 넓게'처럼 조정하거나 ROI 뷰어에서 직접 편집하세요.",
-        });
-      } catch {
-        /* 자동 ROI 실패는 무시 (수동 그리기로 진행) */
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [selected, roi, setRoi, pushMessage]);
-
-  // 사각형 ROI에 Transformer 부착 (확정 전, rect 모드)
-  useEffect(() => {
-    const tr = trRef.current;
-    if (!tr) return;
-    if (roi?.shape === "rect" && rectRef.current && !roiConfirmed) {
-      tr.nodes([rectRef.current]);
-    } else {
-      tr.nodes([]);
-    }
-    tr.getLayer()?.batchDraw();
-  }, [roi, roiConfirmed, selected, size.width, size.height, view.scale]);
+    if (autoSegDoneFor.current === selected.id) return;
+    autoSegDoneFor.current = selected.id;
+    if (segments.length === 0) void runSegment(selected);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected]);
 
   if (!selected) {
     return (
@@ -110,105 +88,42 @@ export default function RoiViewer() {
     );
   }
 
-  // ---- 사각형 드로잉 ----
-  const onMouseDown = (e: Konva.KonvaEventObject<MouseEvent>) => {
-    if (roiConfirmed || mode === "move") return;
-    const stageNode = e.target.getStage();
-    const pos = stageNode?.getPointerPosition();
-    if (!pos) return;
-
-    if (mode === "rect") {
-      // 빈 곳 클릭 시 새 사각형 시작
-      if (e.target === stageNode || e.target.name() === "bg-image") {
-        const p = toImage(pos.x, pos.y);
-        setRoi({ ...emptyRoi(), shape: "rect", x: p.x, y: p.y, width: 0, height: 0 });
-        setDrawing(true);
-      }
-    } else {
-      // 폴리곤: 점 추가
-      const p = toImage(pos.x, pos.y);
-      const cur = roi?.shape === "polygon" ? roi.points : [];
-      setRoi({ ...emptyRoi(), shape: "polygon", points: [...cur, p] });
-    }
+  const onVertexDrag = (seg: SegmentRegion, idx: number, x: number, y: number) => {
+    const points = seg.points.map((p, i) => (i === idx ? { x, y } : p));
+    updateSegment(seg.id, { points });
   };
 
-  const onMouseMove = (e: Konva.KonvaEventObject<MouseEvent>) => {
-    if (!drawing || mode !== "rect" || !roi) return;
-    const pos = e.target.getStage()?.getPointerPosition();
-    if (!pos) return;
-    const p = toImage(pos.x, pos.y);
-    setRoi({ ...roi, width: p.x - roi.x, height: p.y - roi.y });
+  const deleteVertex = (seg: SegmentRegion, idx: number) => {
+    if (seg.points.length <= 3) return; // 폴리곤 최소 3점 유지
+    updateSegment(seg.id, { points: seg.points.filter((_, i) => i !== idx) });
   };
 
-  const onMouseUp = () => {
-    if (drawing && roi) {
-      // 음수 폭/높이 정규화
-      const x = roi.width < 0 ? roi.x + roi.width : roi.x;
-      const y = roi.height < 0 ? roi.y + roi.height : roi.y;
-      setRoi({
-        ...roi,
-        x,
-        y,
-        width: Math.abs(roi.width),
-        height: Math.abs(roi.height),
-      });
-    }
-    setDrawing(false);
-  };
-
-  // ---- 폴리곤 점 삭제 ----
-  const deletePoint = (index: number) => {
-    if (roi?.shape !== "polygon" || roiConfirmed) return;
-    const pts = roi.points.filter((_, i) => i !== index);
-    setRoi({ ...roi, points: pts });
-  };
-
-  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (roiConfirmed) return;
-    if ((e.key === "Backspace" || e.key === "Delete") && roi?.shape === "polygon") {
-      e.preventDefault();
-      if (roi.points.length > 0) {
-        setRoi({ ...roi, points: roi.points.slice(0, -1) });
-      }
-    }
-  };
-
-  // ---- Transformer 편집 종료 ----
-  const onTransformEnd = () => {
-    const node = rectRef.current;
-    if (!node || !roi) return;
-    const sx = node.scaleX();
-    const sy = node.scaleY();
-    node.scaleX(1);
-    node.scaleY(1);
-    setRoi({
-      ...roi,
-      x: node.x(),
-      y: node.y(),
-      width: Math.max(1, node.width() * sx),
-      height: Math.max(1, node.height() * sy),
-    });
-  };
-
-  // ---- 액션 ----
-  const refine = async () => {
-    if (!roi || !selected) return;
-    setBusy(true);
-    try {
-      const res = await postRoiRefine(roi, selected.width, selected.height);
-      setRoi(res.refined_roi);
-      pushMessage({ role: "assistant", content: res.note });
-    } finally {
-      setBusy(false);
-    }
-  };
-
+  // ---- 확정 & 검사: is_roi 영역들의 합집합 bbox로 검사 ----
   const confirmAndDetect = async () => {
-    if (!roi || !selected) return;
+    const rois = segments.filter((s) => s.is_roi && s.points.length >= 3);
+    if (rois.length === 0 || !selected) {
+      pushMessage({
+        role: "assistant",
+        content: "ROI로 지정된 영역이 없습니다. 영역을 ROI로 설정한 뒤 다시 시도하세요.",
+      });
+      return;
+    }
+    const xs = rois.flatMap((s) => s.points.map((p) => p.x));
+    const ys = rois.flatMap((s) => s.points.map((p) => p.y));
+    const x = Math.max(0, Math.min(...xs));
+    const y = Math.max(0, Math.min(...ys));
+    const roiBox = {
+      ...emptyRoi(),
+      shape: "rect" as const,
+      x,
+      y,
+      width: Math.min(selected.width, Math.max(...xs)) - x,
+      height: Math.min(selected.height, Math.max(...ys)) - y,
+    };
     setRoiConfirmed(true);
     setBusy(true);
     try {
-      const result = await postDetect(selected.file, roi);
+      const result = await postDetect(selected.file, roiBox);
       setDetect(result);
       setStage("detected");
       const n = result.defects.length;
@@ -225,57 +140,48 @@ export default function RoiViewer() {
   };
 
   const reset_ = () => {
-    setRoi(null);
-    setRoiConfirmed(false);
+    setSegments([]);
     setDetect(null);
     setStage("await_region");
-    if (selected) autoRoiDoneFor.current = null; // 다음 자동 ROI 허용
+    setRoiConfirmed(false);
+    autoSegDoneFor.current = null; // 다음 자동 분할 허용
+    void runSegment(selected);
   };
 
-  const polyPoints =
-    roi?.shape === "polygon"
-      ? roi.points.flatMap((p) => [p.x, p.y])
-      : [];
-
-  const toolBtn = (m: Mode, label: string) => (
-    <button
-      className={mode === m ? "tool active" : "tool"}
-      disabled={roiConfirmed}
-      onClick={() => {
-        setMode(m);
-        if (m === "polygon" && roi?.shape !== "polygon") {
-          setRoi({ ...emptyRoi(), shape: "polygon", points: [] });
-        }
-      }}
-    >
-      {label}
-    </button>
-  );
+  const sel = segments.find((s) => s.id === selectedSegmentId) ?? null;
+  const editable = !roiConfirmed && mode === "select";
 
   return (
     <div className="viewer-panel">
       <div className="panel-title">
         ROI 뷰어
         <span className="toolbar">
-          {toolBtn("rect", "사각형")}
-          {toolBtn("polygon", "폴리곤")}
-          {toolBtn("move", "이동")}
-          <button className="tool" onClick={refine} disabled={!roi || busy || roiConfirmed}>
-            정밀화
+          <button
+            className={mode === "select" ? "tool active" : "tool"}
+            onClick={() => setMode("select")}
+          >
+            선택·편집
+          </button>
+          <button
+            className={mode === "move" ? "tool active" : "tool"}
+            onClick={() => setMode("move")}
+          >
+            이동
+          </button>
+          <button className="tool" onClick={reset_} disabled={busy}>
+            재분할
           </button>
           <button
             className="tool primary"
             onClick={confirmAndDetect}
-            disabled={!roi || busy || roiConfirmed}
+            disabled={busy || roiConfirmed || segments.length === 0}
           >
             확정 &amp; 검사
           </button>
-          <button className="tool" onClick={reset_}>
-            초기화
-          </button>
         </span>
       </div>
-      <div className="stage-wrap" ref={wrapRef} tabIndex={0} onKeyDown={onKeyDown}>
+
+      <div className="stage-wrap" ref={wrapRef}>
         {htmlImg && size.width > 0 && (
           <Stage
             width={size.width}
@@ -287,82 +193,155 @@ export default function RoiViewer() {
             draggable={mode === "move"}
             onWheel={onWheel}
             onDragEnd={onDragEnd}
-            onMouseDown={onMouseDown}
-            onMouseMove={onMouseMove}
-            onMouseUp={onMouseUp}
           >
             <Layer>
               <KonvaImage image={htmlImg} name="bg-image" />
-              {roi?.shape === "rect" && roi.width !== 0 && (
-                <Rect
-                  ref={rectRef}
-                  x={roi.x}
-                  y={roi.y}
-                  width={roi.width}
-                  height={roi.height}
-                  stroke={roiConfirmed ? "#22c55e" : "#38bdf8"}
-                  strokeWidth={2 / view.scale}
-                  dash={roiConfirmed ? undefined : [6 / view.scale, 4 / view.scale]}
-                  draggable={!roiConfirmed && mode !== "move"}
-                  onDragEnd={onTransformEnd}
-                  onTransformEnd={onTransformEnd}
-                />
-              )}
-              {roi?.shape === "polygon" && polyPoints.length >= 4 && (
-                <Line
-                  points={polyPoints}
-                  closed
-                  stroke={roiConfirmed ? "#22c55e" : "#38bdf8"}
-                  strokeWidth={2 / view.scale}
-                  fill="rgba(56,189,248,0.12)"
-                />
-              )}
-              {roi?.shape === "polygon" &&
-                !roiConfirmed &&
-                roi.points.map((p, i) => (
+              {segments.map((seg) => {
+                const flat = seg.points.flatMap((p) => [p.x, p.y]);
+                const active = seg.id === selectedSegmentId;
+                return (
+                  <Line
+                    key={`line-${seg.id}`}
+                    points={flat}
+                    closed
+                    stroke={seg.color}
+                    strokeWidth={(active ? 3 : 1.5) / view.scale}
+                    dash={seg.is_roi ? undefined : [8 / view.scale, 5 / view.scale]}
+                    fill={
+                      seg.is_roi
+                        ? hexA(seg.color, active ? 0.35 : 0.18)
+                        : hexA("#64748b", active ? 0.25 : 0.1)
+                    }
+                    onClick={() => mode === "select" && selectSegment(seg.id)}
+                    onTap={() => mode === "select" && selectSegment(seg.id)}
+                    listening={mode === "select"}
+                  />
+                );
+              })}
+              {segments.map((seg) => {
+                const c = centroid(seg.points);
+                const label = seg.name ? `${seg.id}. ${seg.name}` : `${seg.id}`;
+                return (
+                  <Text
+                    key={`label-${seg.id}`}
+                    text={seg.is_roi ? label : `${label} (bg)`}
+                    x={c.x}
+                    y={c.y}
+                    offsetX={(label.length * 4) / view.scale}
+                    offsetY={7 / view.scale}
+                    fontSize={14 / view.scale}
+                    fontStyle="bold"
+                    fill="#ffffff"
+                    stroke="#0f172a"
+                    strokeWidth={0.6 / view.scale}
+                    listening={false}
+                  />
+                );
+              })}
+              {editable &&
+                sel &&
+                sel.points.map((p, i) => (
                   <Circle
-                    key={i}
+                    key={`v-${i}`}
                     x={p.x}
                     y={p.y}
                     radius={5 / view.scale}
-                    fill="#38bdf8"
-                    draggable={mode !== "move"}
+                    fill={sel.color}
+                    stroke="#0f172a"
+                    strokeWidth={1 / view.scale}
+                    draggable
                     onContextMenu={(ev) => {
                       ev.evt.preventDefault();
-                      deletePoint(i);
+                      deleteVertex(sel, i);
                     }}
-                    onDragMove={(ev) => {
-                      const pts = [...roi.points];
-                      pts[i] = { x: ev.target.x(), y: ev.target.y() };
-                      setRoi({ ...roi, points: pts });
-                    }}
+                    onDragMove={(ev) =>
+                      onVertexDrag(sel, i, ev.target.x(), ev.target.y())
+                    }
                   />
                 ))}
-              {!roiConfirmed && roi?.shape === "rect" && (
-                <Transformer
-                  ref={trRef}
-                  rotateEnabled={false}
-                  ignoreStroke
-                  boundBoxFunc={(_old, next) => next}
-                />
-              )}
             </Layer>
           </Stage>
         )}
+        {busy && segments.length === 0 && (
+          <div className="drop-hint">자동 분할 중…</div>
+        )}
       </div>
+
+      <SegmentList
+        segments={segments}
+        selectedId={selectedSegmentId}
+        editable={!roiConfirmed}
+        onSelect={(id) => selectSegment(id)}
+        onRename={(id, name) => updateSegment(id, { name })}
+        onToggleRoi={(id, is_roi) => updateSegment(id, { is_roi })}
+      />
+    </div>
+  );
+}
+
+/** "#rrggbb" + alpha → rgba() 문자열 */
+function hexA(hex: string, alpha: number): string {
+  const h = hex.replace("#", "");
+  const r = parseInt(h.slice(0, 2), 16);
+  const g = parseInt(h.slice(2, 4), 16);
+  const b = parseInt(h.slice(4, 6), 16);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+interface SegmentListProps {
+  segments: SegmentRegion[];
+  selectedId: number | null;
+  editable: boolean;
+  onSelect: (id: number) => void;
+  onRename: (id: number, name: string) => void;
+  onToggleRoi: (id: number, is_roi: boolean) => void;
+}
+
+function SegmentList({
+  segments,
+  selectedId,
+  editable,
+  onSelect,
+  onRename,
+  onToggleRoi,
+}: SegmentListProps) {
+  if (segments.length === 0) {
+    return (
       <div className="roi-status">
-        {roi
-          ? roiConfirmed
-            ? "ROI 확정됨 — 검사 결과를 우측 하단에서 확인하세요."
-            : mode === "move"
-              ? "이동 모드 — 드래그로 화면 이동, 휠로 확대/축소."
-              : mode === "polygon"
-                ? "이미지 클릭으로 점 추가 · 점 우클릭 또는 Backspace로 삭제 · 휠 줌."
-                : "드래그로 사각형 ROI 그리기 · 휠 줌 · '이동'으로 화면 이동."
-          : mode === "rect"
-            ? "이미지 위에서 드래그하여 사각형 ROI를 그리세요. (휠로 확대/축소)"
-            : "이미지를 클릭해 폴리곤 꼭짓점을 추가하세요. (우클릭/Backspace로 삭제)"}
+        검사 이미지를 올리면 영역이 자동 분할됩니다. 각 영역의 이름과 ROI 여부를 지정하세요.
       </div>
+    );
+  }
+  return (
+    <div className="segment-list">
+      {segments.map((seg) => (
+        <div
+          key={seg.id}
+          className={`segment-row ${seg.id === selectedId ? "selected" : ""}`}
+          onClick={() => onSelect(seg.id)}
+        >
+          <span className="seg-swatch" style={{ background: seg.color }} />
+          <span className="seg-index">{seg.id}</span>
+          <input
+            className="seg-name"
+            value={seg.name}
+            placeholder="이름 (예: tab)"
+            disabled={!editable}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => onRename(seg.id, e.target.value)}
+          />
+          <button
+            className={`tool ${seg.is_roi ? "active" : ""}`}
+            disabled={!editable}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleRoi(seg.id, !seg.is_roi);
+            }}
+          >
+            {seg.is_roi ? "ROI" : "BG"}
+          </button>
+        </div>
+      ))}
     </div>
   );
 }

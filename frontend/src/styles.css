@@ -142,6 +142,62 @@ body {
   border-top: 1px solid var(--border);
 }
 
+/* ---------- 세그먼트 영역 리스트 ---------- */
+.segment-list {
+  border-top: 1px solid var(--border);
+  background: var(--panel-2);
+  max-height: 38%;
+  overflow: auto;
+}
+
+.segment-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--border);
+}
+
+.segment-row:hover {
+  background: #243047;
+}
+
+.segment-row.selected {
+  background: #1d3a52;
+}
+
+.seg-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+.seg-index {
+  width: 16px;
+  text-align: center;
+  font-weight: 600;
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.seg-name {
+  flex: 1;
+  min-width: 0;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+
+.seg-name:disabled {
+  opacity: 0.6;
+}
+
 .stage-wrap:focus {
   outline: none;
 }
