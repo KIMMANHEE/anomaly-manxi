@@ -85,7 +85,6 @@ class DefectMeasurements(BaseModel):
     area: float
     diameter: float
     perimeter: float
-    roundness: float  # = 4*pi*area / perimeter^2 (원형도, lotus)
     pixel_positions: list[Point]
 
 

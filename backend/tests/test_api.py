@@ -68,5 +68,6 @@ def test_detect_returns_heatmap_and_defects():
     assert isinstance(body["defects"], list)
     if body["defects"]:
         d = body["defects"][0]
-        for key in ("width", "height", "length", "area", "diameter", "roundness"):
+        for key in ("width", "height", "length", "area", "diameter"):
             assert key in d["measurements"]
+        assert "roundness" not in d["measurements"]
