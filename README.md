@@ -15,7 +15,7 @@ pixel positions)을 보고한다.
 ```
 anomaly-manxi/
   frontend/   React + TypeScript (Vite) — 4분할 뷰어 + ROI 캔버스 + 채팅
-  backend/    FastAPI — chat / roi.refine / detect API (현재 mock)
+  backend/    FastAPI — chat / segment(모델 선택) / roi.refine / detect API
   docs/       기획서
 ```
 
@@ -33,10 +33,48 @@ anomaly-manxi/
 
 ## 개발 단계
 
-- **Phase 1 (현재)**: UI 전체 + 이미지/폴더 드래그드롭 + ROI 그리기/편집/확정 + 채팅 + **mock 검출**. GPU 불필요.
-- **Phase 2**: ROI 정밀화(딥러닝 + 룰베이스) 실제 구현.
-- **Phase 3**: 실제 anomaly detection(PyTorch) + OpenCV 측정 + C++ 룰 모듈(pybind11). GPU 필요.
+- **Phase 1 (완료)**: UI 전체 + 이미지/폴더 드래그드롭 + 다중 명명 세그먼트 ROI 워크플로우 + 채팅 + **mock 검출**. GPU 불필요.
+- **Phase 2 (진행 중)**: ROI 세그멘테이션 **모델 선택**(SAM2 / SAM2Refiner / SAM3 / EdgeSAM) — 아래 표 참고. **SAM2 실제 구현** → SAM2Refiner → (SAM3/EdgeSAM).
+- **Phase 3**: 실제 anomaly detection(PyTorch) + OpenCV 측정 + C++ 룰 모듈(pybind11).
 - **Phase 4 (선택)**: Electron 데스크톱 패키징.
+
+## ROI 세그멘테이션 모델
+
+이미지를 로드하면 선택한 모델이 영역을 자동 분할하고, ROI 뷰어에 색상·번호로 표시한다.
+ROI 뷰어 상단 드롭다운에서 모델을, 옆 입력란에서 **분할 영역 수**를 바꿀 수 있고,
+채팅으로도 지시할 수 있다(예: `"영역 6개로"`, `"SAM2로 분할"`, `"1번을 tab으로 변경"`, `"3번은 background야"`).
+
+| 모델 | 상태 | 특징 | 기대효과 |
+|---|---|---|---|
+| **SAM2** | 구현 | Hiera ViT 기반 class-agnostic 자동 분할(Segment-Everything) | GPU에서 빠른 추론·높은 일반화. ROI 후보를 빠르게 확보 |
+| **SAM2Refiner** | 다음 단계 | 글로벌-로컬 크롭 정렬로 미세 에지 복원(고해상도 특화) | SAM2 대비 경계 정확도 향상 |
+| **SAM3** | 예정 | 텍스트 개념 분할(PCS) — 이름으로 특정 영역 분할 | 개념 기반 선택적 분할 |
+| **EdgeSAM** | 예정 | RepViT 경량·초고속 | 저전력·실시간 엣지 배포 |
+
+> **동작 방식:** 모델 추론에 필요한 라이브러리(torch/sam2)·체크포인트가 없으면 `/api/segment`는
+> 자동으로 **mock 분할로 fallback** 한다(개발 환경에서 워크플로우 확인용). 새 모델은
+> `backend/app/services/segmentation/`에 클래스를 추가하고 `registry.py`에 등록하면 된다.
+
+### SAM2 실제 사용(GPU)
+
+RTX 3090 등 CUDA GPU가 있는 PC에서 실제 SAM2 추론을 켜려면:
+
+```bash
+cd backend
+source .venv/bin/activate
+# 1) CUDA 버전에 맞는 torch (https://pytorch.org)
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+# 2) SAM2 + 보조 의존성
+pip install "git+https://github.com/facebookresearch/sam2.git"
+pip install -r requirements-gpu.txt
+# 3) 체크포인트 다운로드 후 경로 지정
+export SAM2_CHECKPOINT=/path/to/sam2.1_hiera_large.pt
+export SAM2_MODEL_CFG=configs/sam2.1/sam2.1_hiera_l.yaml   # 기본값
+uvicorn app.main:app --reload --port 8000
+```
+
+설치되면 `GET /api/segment/models`에서 SAM2의 `available`이 `true`가 되고, 드롭다운에서 선택 시 실제 추론이 동작한다.
+성능 측정: `python -m scripts.bench_segment <이미지> --model sam2 --max-regions 10`.
 
 ## 사전 준비물 (Prerequisites)
 

@@ -11,30 +11,31 @@ from app.schemas import ChatRequest, ChatResponse, Roi, RoiShape
 from app.services.roi_refine import adjust_roi, has_adjust_intent, refine_roi
 from app.services.segmentation import parse_segment_command
 
-router = APIRouter()
 
-_OP_REPLY = {
-    "adjust": "{id}번 영역의 경계를 조정했습니다. ROI 뷰어에서 확인하세요.",
-    "rename": "{id}번 영역의 이름을 '{name}'(으)로 변경했습니다.",
-    "reclassify": "{id}번 영역을 {kind}(으)로 설정했습니다.",
-}
+def _segment_op_reply(op) -> str:
+    if op.op == "rename":
+        return f"{op.target_id}번 영역의 이름을 '{op.name}'(으)로 변경했습니다."
+    if op.op == "reclassify":
+        kind = "ROI" if op.is_roi else "Background(not ROI)"
+        return f"{op.target_id}번 영역을 {kind}(으)로 설정했습니다."
+    if op.op == "resegment":
+        return f"분할 영역 수를 {op.max_regions}개로 변경해 다시 분할합니다."
+    if op.op == "set_model":
+        return f"세그멘테이션 모델을 '{op.model}'(으)로 변경해 다시 분할합니다."
+    return f"{op.target_id}번 영역의 경계를 조정했습니다. ROI 뷰어에서 확인하세요."
+
+
+router = APIRouter()
 
 
 @router.post("/chat", response_model=ChatResponse)
 def chat(req: ChatRequest) -> ChatResponse:
     stage = req.stage
 
-    # 세그먼트 조작 명령("N번 …")이면 단계와 무관하게 우선 처리
+    # 세그먼트 조작/분할 명령이면 단계와 무관하게 우선 처리
     op = parse_segment_command(req.message)
     if op is not None:
-        if op.op == "rename":
-            reply = _OP_REPLY["rename"].format(id=op.target_id, name=op.name)
-        elif op.op == "reclassify":
-            kind = "ROI" if op.is_roi else "Background(not ROI)"
-            reply = _OP_REPLY["reclassify"].format(id=op.target_id, kind=kind)
-        else:
-            reply = _OP_REPLY["adjust"].format(id=op.target_id)
-        return ChatResponse(reply=reply, next_stage=stage, segment_op=op)
+        return ChatResponse(reply=_segment_op_reply(op), next_stage=stage, segment_op=op)
 
     if stage == "await_region":
         iw = req.image_width or 1024

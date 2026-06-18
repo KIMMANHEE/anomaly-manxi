@@ -2,6 +2,7 @@ import type {
   ChatStage,
   DetectResult,
   Roi,
+  SegmentModelInfo,
   SegmentOp,
   SegmentRegion,
 } from "../types";
@@ -71,17 +72,31 @@ export async function postRoiAuto(
 export interface SegmentApiResponse {
   segments: SegmentRegion[];
   note: string;
+  model: string;
+  model_label: string;
+  fallback: boolean;
+}
+
+export async function getSegmentModels(): Promise<SegmentModelInfo[]> {
+  const r = await fetch("/api/segment/models");
+  if (!r.ok) throw new Error(`segment/models 실패: ${r.status}`);
+  return r.json();
+}
+
+export interface SegmentOptions {
+  model?: string;
+  maxRegions?: number;
 }
 
 export async function postSegment(
-  image_width: number,
-  image_height: number,
+  file: File,
+  opts: SegmentOptions = {},
 ): Promise<SegmentApiResponse> {
-  const r = await fetch("/api/segment", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image_width, image_height }),
-  });
+  const fd = new FormData();
+  fd.append("image", file, file.name);
+  fd.append("model", opts.model ?? "sam2");
+  fd.append("max_regions", String(opts.maxRegions ?? 10));
+  const r = await fetch("/api/segment", { method: "POST", body: fd });
   if (!r.ok) throw new Error(`segment 실패: ${r.status}`);
   return r.json();
 }

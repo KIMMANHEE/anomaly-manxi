@@ -71,15 +71,28 @@ export interface SegmentRegion {
   color: string;
 }
 
+/** 세그멘테이션 모델 메타데이터(드롭다운 + 채팅 설명용) */
+export interface SegmentModelInfo {
+  id: string;
+  label: string;
+  status: "implemented" | "planned";
+  available: boolean;
+  features: string;
+  use_cases: string;
+  expected_effects: string;
+}
+
 /** 채팅으로 지시한 세그먼트 조작(백엔드 파싱 결과) */
 export interface SegmentOp {
   target_id: number;
-  op: "adjust" | "rename" | "reclassify";
+  op: "adjust" | "rename" | "reclassify" | "resegment" | "set_model";
   dx: number;
   dy: number;
   scale: number;
   name: string | null;
   is_roi: boolean | null;
+  max_regions: number | null;
+  model: string | null;
 }
 
 export const emptyRoi = (): Roi => ({

@@ -5,6 +5,7 @@ import type {
   DetectResult,
   LoadedImage,
   Roi,
+  SegmentModelInfo,
   SegmentOp,
   SegmentRegion,
 } from "../types";
@@ -28,6 +29,11 @@ interface AppState {
   segments: SegmentRegion[];
   selectedSegmentId: number | null;
 
+  // 세그멘테이션 모델 선택
+  segModel: string;
+  maxRegions: number;
+  availableModels: SegmentModelInfo[];
+
   // 대화
   messages: ChatMessage[];
   stage: ChatStage;
@@ -47,6 +53,10 @@ interface AppState {
   selectSegment: (id: number | null) => void;
   updateSegment: (id: number, patch: Partial<SegmentRegion>) => void;
   applySegmentOp: (op: SegmentOp) => void;
+
+  setSegModel: (m: string) => void;
+  setMaxRegions: (n: number) => void;
+  setAvailableModels: (m: SegmentModelInfo[]) => void;
 
   pushMessage: (m: ChatMessage) => void;
   setStage: (s: ChatStage) => void;
@@ -75,6 +85,10 @@ export const useAppStore = create<AppState>((set) => ({
 
   segments: [],
   selectedSegmentId: null,
+
+  segModel: "sam2",
+  maxRegions: 10,
+  availableModels: [],
 
   messages: [INITIAL_GREETING],
   stage: "await_region",
@@ -120,7 +134,20 @@ export const useAppStore = create<AppState>((set) => ({
         seg.id === id ? { ...seg, ...patch } : seg,
       ),
     })),
-  applySegmentOp: (op) =>
+  setSegModel: (m) => set({ segModel: m }),
+  setMaxRegions: (n) => set({ maxRegions: Math.max(1, Math.min(50, Math.round(n))) }),
+  setAvailableModels: (m) => set({ availableModels: m }),
+
+  applySegmentOp: (op) => {
+    // 분할 파라미터 변경은 상태만 갱신(재분할은 RoiViewer effect가 수행)
+    if (op.op === "set_model") {
+      if (op.model) set({ segModel: op.model });
+      return;
+    }
+    if (op.op === "resegment") {
+      if (op.max_regions) set({ maxRegions: op.max_regions });
+      return;
+    }
     set((s) => ({
       segments: s.segments.map((seg) => {
         if (seg.id !== op.target_id) return seg;
@@ -140,7 +167,8 @@ export const useAppStore = create<AppState>((set) => ({
         return { ...seg, points };
       }),
       selectedSegmentId: op.target_id,
-    })),
+    }));
+  },
 
   pushMessage: (m) => set((s) => ({ messages: [...s.messages, m] })),
   setStage: (stage) => set({ stage }),

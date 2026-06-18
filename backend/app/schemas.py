@@ -7,7 +7,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # --------------------------------------------------------------------------- #
@@ -103,25 +103,41 @@ class SegmentRegion(BaseModel):
     color: str = "#38bdf8"        # 표시 색상
 
 
-class SegmentRequest(BaseModel):
-    image_width: int
-    image_height: int
+# 세그멘테이션 모델 메타데이터(드롭다운 + 채팅 설명용)
+class SegmentModelInfo(BaseModel):
+    id: str                       # "sam2", "sam2_refiner", "sam3", "edge_sam", "mock"
+    label: str                    # 표시 이름
+    status: Literal["implemented", "planned"]  # 실제 구현 여부
+    available: bool               # 현재 환경에서 추론 가능(의존성+체크포인트)
+    features: str                 # 특징
+    use_cases: str                # 어떤 때 사용
+    expected_effects: str         # 기대 효과
 
 
 class SegmentResponse(BaseModel):
+    # model/model_label 필드명이 pydantic 보호 네임스페이스(model_)와 겹치는 경고 방지
+    model_config = ConfigDict(protected_namespaces=())
+
     segments: list[SegmentRegion]
     note: str
+    model: str = "mock"           # 실제 사용된 모델 id
+    model_label: str = "Mock"
+    fallback: bool = False        # 요청 모델이 unavailable이라 mock으로 대체됐는지
 
 
 # 채팅으로 지시한 세그먼트 조작 명령(룰베이스 파싱 결과)
 class SegmentOp(BaseModel):
-    target_id: int
-    op: Literal["adjust", "rename", "reclassify"]
+    # 영역 조작(adjust/rename/reclassify)은 target_id 사용,
+    # 분할 파라미터(resegment/set_model)는 전역이라 target_id=0
+    target_id: int = 0
+    op: Literal["adjust", "rename", "reclassify", "resegment", "set_model"]
     dx: float = 0.0               # adjust: 평행이동(px)
     dy: float = 0.0
     scale: float = 1.0            # adjust: 중심 기준 스케일
     name: str | None = None       # rename
     is_roi: bool | None = None    # reclassify
+    max_regions: int | None = None  # resegment: 분할 영역 수
+    model: str | None = None      # set_model: 모델 id
 
 
 # --------------------------------------------------------------------------- #

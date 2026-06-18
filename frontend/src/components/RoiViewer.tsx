@@ -7,12 +7,13 @@ import {
   Stage,
   Text,
 } from "react-konva";
-import { postDetect, postSegment } from "../lib/api";
+import { getSegmentModels, postDetect, postSegment } from "../lib/api";
 import { useHtmlImage } from "../lib/useHtmlImage";
 import { useSize } from "../lib/useSize";
 import { useZoomPan } from "../lib/useZoomPan";
 import { useAppStore } from "../store/useAppStore";
 import { emptyRoi, type Point, type SegmentRegion } from "../types";
+import ModelSelector from "./ModelSelector";
 
 type Mode = "select" | "move";
 
@@ -34,6 +35,9 @@ export default function RoiViewer() {
   const selectedSegmentId = useAppStore((s) => s.selectedSegmentId);
   const selectSegment = useAppStore((s) => s.selectSegment);
   const updateSegment = useAppStore((s) => s.updateSegment);
+  const segModel = useAppStore((s) => s.segModel);
+  const maxRegions = useAppStore((s) => s.maxRegions);
+  const setAvailableModels = useAppStore((s) => s.setAvailableModels);
   const roiConfirmed = useAppStore((s) => s.roiConfirmed);
   const setRoiConfirmed = useAppStore((s) => s.setRoiConfirmed);
   const setDetect = useAppStore((s) => s.setDetect);
@@ -51,31 +55,43 @@ export default function RoiViewer() {
     if (selected) reset(selected.width, selected.height, size.width, size.height);
   }, [selected, size.width, size.height, reset]);
 
-  // 검사 이미지 로드 시 자동 분할 (Phase 1 mock). 이미지 1회 가드.
-  const autoSegDoneFor = useRef<string | null>(null);
-  const runSegment = async (img: typeof selected) => {
+  // 모델 목록 로드 (앱 시작 시 1회)
+  useEffect(() => {
+    getSegmentModels()
+      .then(setAvailableModels)
+      .catch(() => {
+        /* 목록 로드 실패는 무시(드롭다운만 비어 있음) */
+      });
+  }, [setAvailableModels]);
+
+  // 선택 모델/영역 수로 분할 실행
+  const runSegment = async (img: typeof selected, model: string, regions: number) => {
     if (!img) return;
     setBusy(true);
     try {
-      const res = await postSegment(img.width, img.height);
+      const res = await postSegment(img.file, { model, maxRegions: regions });
       setSegments(res.segments);
       pushMessage({
         role: "assistant",
         content:
-          "이미지를 자동 분할했습니다. 각 영역(색상/번호)을 클릭해 이름을 정하고 ROI/Background를 지정하세요. 채팅으로 '1번을 tab으로 변경', '3번은 background야'처럼 지시할 수도 있습니다.",
+          `${res.note} 각 영역(색상/번호)을 클릭해 이름을 정하고 ROI/Background를 지정하세요. ` +
+          "채팅으로 '1번을 tab으로 변경', '3번은 background야', '영역 6개로', 'SAM2로 분할'처럼 지시할 수도 있습니다.",
       });
     } finally {
       setBusy(false);
     }
   };
 
+  // 이미지/모델/영역수가 바뀌면 재분할 (확정 전에만). 동일 키 중복 실행 방지.
+  const lastSegKey = useRef<string | null>(null);
   useEffect(() => {
-    if (!selected) return;
-    if (autoSegDoneFor.current === selected.id) return;
-    autoSegDoneFor.current = selected.id;
-    if (segments.length === 0) void runSegment(selected);
+    if (!selected || roiConfirmed) return;
+    const key = `${selected.id}|${segModel}|${maxRegions}`;
+    if (lastSegKey.current === key) return;
+    lastSegKey.current = key;
+    void runSegment(selected, segModel, maxRegions);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected]);
+  }, [selected, segModel, maxRegions, roiConfirmed]);
 
   if (!selected) {
     return (
@@ -144,8 +160,8 @@ export default function RoiViewer() {
     setDetect(null);
     setStage("await_region");
     setRoiConfirmed(false);
-    autoSegDoneFor.current = null; // 다음 자동 분할 허용
-    void runSegment(selected);
+    lastSegKey.current = null; // 동일 키여도 강제 재분할 허용
+    void runSegment(selected, segModel, maxRegions);
   };
 
   const sel = segments.find((s) => s.id === selectedSegmentId) ?? null;
@@ -156,6 +172,7 @@ export default function RoiViewer() {
       <div className="panel-title">
         ROI 뷰어
         <span className="toolbar">
+          <ModelSelector />
           <button
             className={mode === "select" ? "tool active" : "tool"}
             onClick={() => setMode("select")}
