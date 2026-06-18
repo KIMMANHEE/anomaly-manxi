@@ -39,6 +39,26 @@ def test_disk_diameter_matches_area():
     assert abs(res["diameter"] - 2 * r) < 4
 
 
+def test_pixel_positions_ordered_as_contour():
+    """원형 마스크의 경계점이 무게중심 기준 각도 순서로 정렬되는지 확인.
+
+    윤곽선 순서면 연속한 두 점이 각도상 단조 증가하므로, 인접 점 사이의
+    화면상 거리가 래스터 순서보다 작아진다(지그재그가 없음).
+    """
+    h = w = 121
+    yy, xx = np.mgrid[0:h, 0:w]
+    disk = (xx - 60) ** 2 + (yy - 60) ** 2 <= 40 * 40
+    res = measure_mask(disk)
+    pts = res["pixel_positions"]
+    assert len(pts) > 8
+    cx = sum(p["x"] for p in pts) / len(pts)
+    cy = sum(p["y"] for p in pts) / len(pts)
+    angles = [math.atan2(p["y"] - cy, p["x"] - cx) for p in pts]
+    # 각도가 (마지막→처음 wrap 1회를 제외하고) 단조 증가해야 한다
+    wraps = sum(1 for a, b in zip(angles, angles[1:]) if b < a)
+    assert wraps <= 1
+
+
 def test_perimeter_coords_shape():
     m = np.zeros((30, 30), dtype=bool)
     m[5:15, 5:15] = True

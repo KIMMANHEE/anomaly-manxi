@@ -11,6 +11,7 @@ export default function ChatPanel() {
   const setBusy = useAppStore((s) => s.setBusy);
   const roi = useAppStore((s) => s.roi);
   const setRoi = useAppStore((s) => s.setRoi);
+  const resetSession = useAppStore((s) => s.resetSession);
 
   const inspectionImages = useAppStore((s) => s.inspectionImages);
   const selectedId = useAppStore((s) => s.selectedInspectionId);
@@ -57,9 +58,27 @@ export default function ChatPanel() {
     }
   };
 
+  const onClear = () => {
+    if (busy) return;
+    if (
+      window.confirm(
+        "대화 내용과 ROI·검출 결과를 모두 초기화할까요? (이미지 목록은 유지됩니다)",
+      )
+    ) {
+      resetSession();
+    }
+  };
+
   return (
     <div className="chat-panel">
-      <div className="panel-title">대화</div>
+      <div className="panel-title">
+        대화
+        <span className="toolbar">
+          <button className="tool" onClick={onClear} disabled={busy}>
+            clear
+          </button>
+        </span>
+      </div>
       <div className="chat-messages" ref={listRef}>
         {messages.map((m, i) => (
           <div key={i} className={`bubble ${m.role}`}>

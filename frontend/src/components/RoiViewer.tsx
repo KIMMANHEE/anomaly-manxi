@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import type Konva from "konva";
 import {
   Circle,
-  Group,
   Image as KonvaImage,
   Layer,
   Line,
@@ -10,13 +9,14 @@ import {
   Stage,
   Transformer,
 } from "react-konva";
-import { postDetect, postRoiRefine } from "../lib/api";
-import { fitContain, useHtmlImage } from "../lib/useHtmlImage";
+import { postDetect, postRoiAuto, postRoiRefine } from "../lib/api";
+import { useHtmlImage } from "../lib/useHtmlImage";
 import { useSize } from "../lib/useSize";
+import { useZoomPan } from "../lib/useZoomPan";
 import { useAppStore } from "../store/useAppStore";
 import { emptyRoi, type Point } from "../types";
 
-type Mode = "rect" | "polygon";
+type Mode = "rect" | "polygon" | "move";
 
 export default function RoiViewer() {
   const inspectionImages = useAppStore((s) => s.inspectionImages);
@@ -42,15 +42,50 @@ export default function RoiViewer() {
   const rectRef = useRef<Konva.Rect | null>(null);
   const trRef = useRef<Konva.Transformer | null>(null);
 
-  const fit = selected
-    ? fitContain(selected.width, selected.height, size.width, size.height)
-    : { scale: 1, x: 0, y: 0 };
+  // 줌/팬 (Stage 단위) — 다른 뷰어와 동일한 휠 줌
+  const { view, reset, onWheel, onDragEnd } = useZoomPan();
+  useEffect(() => {
+    if (selected) {
+      reset(selected.width, selected.height, size.width, size.height);
+    }
+  }, [selected, size.width, size.height, reset]);
 
-  // 화면 좌표 → 이미지 픽셀 좌표
+  // 화면 좌표 → 이미지 픽셀 좌표 (Stage 줌/팬 역변환)
   const toImage = (sx: number, sy: number): Point => ({
-    x: (sx - fit.x) / fit.scale,
-    y: (sy - fit.y) / fit.scale,
+    x: (sx - view.x) / view.scale,
+    y: (sy - view.y) / view.scale,
   });
+
+  // 검사 이미지가 로드되면 VLM이 대략적인 ROI를 자동 설정 (Phase 1 placeholder)
+  const autoRoiDoneFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!selected) return;
+    if (autoRoiDoneFor.current === selected.id) return;
+    if (roi) {
+      // 이미 ROI가 있으면(직접 그렸거나 이전 자동설정) 덮어쓰지 않는다
+      autoRoiDoneFor.current = selected.id;
+      return;
+    }
+    autoRoiDoneFor.current = selected.id;
+    let active = true;
+    (async () => {
+      try {
+        const res = await postRoiAuto(selected.width, selected.height);
+        if (!active) return;
+        setRoi(res.roi);
+        pushMessage({
+          role: "assistant",
+          content:
+            "이미지를 분석해 대략적인 ROI를 자동 설정했습니다. 채팅으로 '오른쪽으로', '더 넓게'처럼 조정하거나 ROI 뷰어에서 직접 편집하세요.",
+        });
+      } catch {
+        /* 자동 ROI 실패는 무시 (수동 그리기로 진행) */
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [selected, roi, setRoi, pushMessage]);
 
   // 사각형 ROI에 Transformer 부착 (확정 전, rect 모드)
   useEffect(() => {
@@ -62,7 +97,7 @@ export default function RoiViewer() {
       tr.nodes([]);
     }
     tr.getLayer()?.batchDraw();
-  }, [roi, roiConfirmed, selected, size.width, size.height]);
+  }, [roi, roiConfirmed, selected, size.width, size.height, view.scale]);
 
   if (!selected) {
     return (
@@ -77,7 +112,7 @@ export default function RoiViewer() {
 
   // ---- 사각형 드로잉 ----
   const onMouseDown = (e: Konva.KonvaEventObject<MouseEvent>) => {
-    if (roiConfirmed) return;
+    if (roiConfirmed || mode === "move") return;
     const stageNode = e.target.getStage();
     const pos = stageNode?.getPointerPosition();
     if (!pos) return;
@@ -119,6 +154,23 @@ export default function RoiViewer() {
       });
     }
     setDrawing(false);
+  };
+
+  // ---- 폴리곤 점 삭제 ----
+  const deletePoint = (index: number) => {
+    if (roi?.shape !== "polygon" || roiConfirmed) return;
+    const pts = roi.points.filter((_, i) => i !== index);
+    setRoi({ ...roi, points: pts });
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (roiConfirmed) return;
+    if ((e.key === "Backspace" || e.key === "Delete") && roi?.shape === "polygon") {
+      e.preventDefault();
+      if (roi.points.length > 0) {
+        setRoi({ ...roi, points: roi.points.slice(0, -1) });
+      }
+    }
   };
 
   // ---- Transformer 편집 종료 ----
@@ -172,11 +224,12 @@ export default function RoiViewer() {
     }
   };
 
-  const reset = () => {
+  const reset_ = () => {
     setRoi(null);
     setRoiConfirmed(false);
     setDetect(null);
     setStage("await_region");
+    if (selected) autoRoiDoneFor.current = null; // 다음 자동 ROI 허용
   };
 
   const polyPoints =
@@ -184,28 +237,29 @@ export default function RoiViewer() {
       ? roi.points.flatMap((p) => [p.x, p.y])
       : [];
 
+  const toolBtn = (m: Mode, label: string) => (
+    <button
+      className={mode === m ? "tool active" : "tool"}
+      disabled={roiConfirmed}
+      onClick={() => {
+        setMode(m);
+        if (m === "polygon" && roi?.shape !== "polygon") {
+          setRoi({ ...emptyRoi(), shape: "polygon", points: [] });
+        }
+      }}
+    >
+      {label}
+    </button>
+  );
+
   return (
     <div className="viewer-panel">
       <div className="panel-title">
         ROI 뷰어
         <span className="toolbar">
-          <button
-            className={mode === "rect" ? "tool active" : "tool"}
-            disabled={roiConfirmed}
-            onClick={() => setMode("rect")}
-          >
-            사각형
-          </button>
-          <button
-            className={mode === "polygon" ? "tool active" : "tool"}
-            disabled={roiConfirmed}
-            onClick={() => {
-              setMode("polygon");
-              setRoi({ ...emptyRoi(), shape: "polygon", points: [] });
-            }}
-          >
-            폴리곤
-          </button>
+          {toolBtn("rect", "사각형")}
+          {toolBtn("polygon", "폴리곤")}
+          {toolBtn("move", "이동")}
           <button className="tool" onClick={refine} disabled={!roi || busy || roiConfirmed}>
             정밀화
           </button>
@@ -216,65 +270,74 @@ export default function RoiViewer() {
           >
             확정 &amp; 검사
           </button>
-          <button className="tool" onClick={reset}>
+          <button className="tool" onClick={reset_}>
             초기화
           </button>
         </span>
       </div>
-      <div className="stage-wrap" ref={wrapRef}>
+      <div className="stage-wrap" ref={wrapRef} tabIndex={0} onKeyDown={onKeyDown}>
         {htmlImg && size.width > 0 && (
           <Stage
             width={size.width}
             height={size.height}
+            x={view.x}
+            y={view.y}
+            scaleX={view.scale}
+            scaleY={view.scale}
+            draggable={mode === "move"}
+            onWheel={onWheel}
+            onDragEnd={onDragEnd}
             onMouseDown={onMouseDown}
             onMouseMove={onMouseMove}
             onMouseUp={onMouseUp}
           >
             <Layer>
-              <Group x={fit.x} y={fit.y} scaleX={fit.scale} scaleY={fit.scale}>
-                <KonvaImage image={htmlImg} name="bg-image" />
-                {roi?.shape === "rect" && roi.width !== 0 && (
-                  <Rect
-                    ref={rectRef}
-                    x={roi.x}
-                    y={roi.y}
-                    width={roi.width}
-                    height={roi.height}
-                    stroke={roiConfirmed ? "#22c55e" : "#38bdf8"}
-                    strokeWidth={2 / fit.scale}
-                    dash={roiConfirmed ? undefined : [6 / fit.scale, 4 / fit.scale]}
-                    draggable={!roiConfirmed}
-                    onDragEnd={onTransformEnd}
-                    onTransformEnd={onTransformEnd}
+              <KonvaImage image={htmlImg} name="bg-image" />
+              {roi?.shape === "rect" && roi.width !== 0 && (
+                <Rect
+                  ref={rectRef}
+                  x={roi.x}
+                  y={roi.y}
+                  width={roi.width}
+                  height={roi.height}
+                  stroke={roiConfirmed ? "#22c55e" : "#38bdf8"}
+                  strokeWidth={2 / view.scale}
+                  dash={roiConfirmed ? undefined : [6 / view.scale, 4 / view.scale]}
+                  draggable={!roiConfirmed && mode !== "move"}
+                  onDragEnd={onTransformEnd}
+                  onTransformEnd={onTransformEnd}
+                />
+              )}
+              {roi?.shape === "polygon" && polyPoints.length >= 4 && (
+                <Line
+                  points={polyPoints}
+                  closed
+                  stroke={roiConfirmed ? "#22c55e" : "#38bdf8"}
+                  strokeWidth={2 / view.scale}
+                  fill="rgba(56,189,248,0.12)"
+                />
+              )}
+              {roi?.shape === "polygon" &&
+                !roiConfirmed &&
+                roi.points.map((p, i) => (
+                  <Circle
+                    key={i}
+                    x={p.x}
+                    y={p.y}
+                    radius={5 / view.scale}
+                    fill="#38bdf8"
+                    draggable={mode !== "move"}
+                    onContextMenu={(ev) => {
+                      ev.evt.preventDefault();
+                      deletePoint(i);
+                    }}
+                    onDragMove={(ev) => {
+                      const pts = [...roi.points];
+                      pts[i] = { x: ev.target.x(), y: ev.target.y() };
+                      setRoi({ ...roi, points: pts });
+                    }}
                   />
-                )}
-                {roi?.shape === "polygon" && polyPoints.length >= 4 && (
-                  <Line
-                    points={polyPoints}
-                    closed
-                    stroke={roiConfirmed ? "#22c55e" : "#38bdf8"}
-                    strokeWidth={2 / fit.scale}
-                    fill="rgba(56,189,248,0.12)"
-                  />
-                )}
-                {roi?.shape === "polygon" &&
-                  !roiConfirmed &&
-                  roi.points.map((p, i) => (
-                    <Circle
-                      key={i}
-                      x={p.x}
-                      y={p.y}
-                      radius={5 / fit.scale}
-                      fill="#38bdf8"
-                      draggable
-                      onDragMove={(ev) => {
-                        const pts = [...roi.points];
-                        pts[i] = { x: ev.target.x(), y: ev.target.y() };
-                        setRoi({ ...roi, points: pts });
-                      }}
-                    />
-                  ))}
-              </Group>
+                ))}
               {!roiConfirmed && roi?.shape === "rect" && (
                 <Transformer
                   ref={trRef}
@@ -291,10 +354,14 @@ export default function RoiViewer() {
         {roi
           ? roiConfirmed
             ? "ROI 확정됨 — 검사 결과를 우측 하단에서 확인하세요."
-            : "ROI 편집 중 — 정밀화 후 '확정 & 검사'를 누르세요."
+            : mode === "move"
+              ? "이동 모드 — 드래그로 화면 이동, 휠로 확대/축소."
+              : mode === "polygon"
+                ? "이미지 클릭으로 점 추가 · 점 우클릭 또는 Backspace로 삭제 · 휠 줌."
+                : "드래그로 사각형 ROI 그리기 · 휠 줌 · '이동'으로 화면 이동."
           : mode === "rect"
-            ? "이미지 위에서 드래그하여 사각형 ROI를 그리세요."
-            : "이미지를 클릭해 폴리곤 꼭짓점을 추가하세요."}
+            ? "이미지 위에서 드래그하여 사각형 ROI를 그리세요. (휠로 확대/축소)"
+            : "이미지를 클릭해 폴리곤 꼭짓점을 추가하세요. (우클릭/Backspace로 삭제)"}
       </div>
     </div>
   );

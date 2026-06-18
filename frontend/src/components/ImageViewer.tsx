@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Image as KonvaImage, Layer, Stage } from "react-konva";
-import type Konva from "konva";
 import { collectImagesFromDrop, toLoadedImages } from "../lib/folderDrop";
-import { fitContain, useHtmlImage } from "../lib/useHtmlImage";
+import { useHtmlImage } from "../lib/useHtmlImage";
 import { useSize } from "../lib/useSize";
+import { useZoomPan } from "../lib/useZoomPan";
 import { useAppStore, type ImageSlot } from "../store/useAppStore";
 import FileListBox from "./FileListBox";
 
@@ -28,15 +28,14 @@ export default function ImageViewer({ slot, title }: Props) {
 
   const { ref: stageWrapRef, size } = useSize();
   const [dragOver, setDragOver] = useState(false);
-  const stageRef = useRef<Konva.Stage | null>(null);
 
-  // 이미지/뷰포트 변화 시 fit
-  const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
+  // 이미지/뷰포트 변화 시 fit + 휠 줌/팬
+  const { view, reset, onWheel, onDragEnd } = useZoomPan();
   useEffect(() => {
     if (selected) {
-      setView(fitContain(selected.width, selected.height, size.width, size.height));
+      reset(selected.width, selected.height, size.width, size.height);
     }
-  }, [selected, size.width, size.height]);
+  }, [selected, size.width, size.height, reset]);
 
   const onDrop = async (e: React.DragEvent) => {
     e.preventDefault();
@@ -45,27 +44,6 @@ export default function ImageViewer({ slot, title }: Props) {
     if (collected.length === 0) return;
     const loaded = await toLoadedImages(collected);
     addImages(slot, loaded);
-  };
-
-  const onWheel = (e: Konva.KonvaEventObject<WheelEvent>) => {
-    e.evt.preventDefault();
-    const stage = stageRef.current;
-    if (!stage) return;
-    const oldScale = view.scale;
-    const pointer = stage.getPointerPosition();
-    if (!pointer) return;
-    const mousePoint = {
-      x: (pointer.x - view.x) / oldScale,
-      y: (pointer.y - view.y) / oldScale,
-    };
-    const dir = e.evt.deltaY > 0 ? -1 : 1;
-    const factor = 1.1;
-    const newScale = dir > 0 ? oldScale * factor : oldScale / factor;
-    setView({
-      scale: newScale,
-      x: pointer.x - mousePoint.x * newScale,
-      y: pointer.y - mousePoint.y * newScale,
-    });
   };
 
   return (
@@ -87,7 +65,6 @@ export default function ImageViewer({ slot, title }: Props) {
         )}
         {selected && htmlImg && size.width > 0 && (
           <Stage
-            ref={stageRef}
             width={size.width}
             height={size.height}
             draggable
@@ -96,9 +73,7 @@ export default function ImageViewer({ slot, title }: Props) {
             scaleX={view.scale}
             scaleY={view.scale}
             onWheel={onWheel}
-            onDragEnd={(e) =>
-              setView((v) => ({ ...v, x: e.target.x(), y: e.target.y() }))
-            }
+            onDragEnd={onDragEnd}
           >
             <Layer>
               <KonvaImage image={htmlImg} />
