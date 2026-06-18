@@ -1,0 +1,65 @@
+"""대화 API.
+
+Phase 1은 규칙 기반 mock 대화로 워크플로우(영역 질문 → 대략 영역 → ROI 제안 →
+확인 → 검출 안내)를 진행한다. Phase 2/3에서 LLM/도구 호출로 교체한다.
+"""
+from __future__ import annotations
+
+from fastapi import APIRouter
+
+from app.schemas import ChatRequest, ChatResponse, Roi, RoiShape
+from app.services.roi_refine import refine_roi
+
+router = APIRouter()
+
+
+@router.post("/chat", response_model=ChatResponse)
+def chat(req: ChatRequest) -> ChatResponse:
+    stage = req.stage
+
+    if stage == "await_region":
+        # 사용자가 대략 영역을 그려두었으면 ROI 제안으로, 아니면 안내
+        if req.rough_roi and (req.rough_roi.width > 0 or req.rough_roi.points):
+            iw = req.image_width or 1024
+            ih = req.image_height or 1024
+            refined = refine_roi(req.rough_roi, iw, ih)
+            return ChatResponse(
+                reply=(
+                    "지정하신 대략 영역을 딥러닝·룰베이스로 보정해 ROI를 제안했습니다. "
+                    "우측 상단 ROI 뷰어에서 확인/편집하시고, 맞으면 '확정'을 눌러 주세요."
+                ),
+                next_stage="await_confirm",
+                proposed_roi=refined,
+            )
+        return ChatResponse(
+            reply=(
+                "검사할 영역을 알려 주세요. 예) '좌측 상단 커넥터 부위', "
+                "'중앙 원형 부품'. 또는 ROI 뷰어에 대략적인 박스를 직접 그려 주세요."
+            ),
+            next_stage="await_region",
+        )
+
+    if stage == "await_confirm":
+        text = req.message.strip().lower()
+        positive = any(k in text for k in ["맞", "확정", "네", "yes", "ok", "좋"])
+        if positive:
+            return ChatResponse(
+                reply="ROI를 확정했습니다. 해당 영역에 대해 결함 검사를 실행합니다…",
+                next_stage="detected",
+            )
+        return ChatResponse(
+            reply="알겠습니다. ROI 뷰어에서 영역을 조정하신 뒤 다시 확정해 주세요.",
+            next_stage="await_confirm",
+        )
+
+    if stage == "detected":
+        return ChatResponse(
+            reply="검사가 완료되었습니다. 우측 하단에서 히트맵과 결함 측정값을 확인하세요.",
+            next_stage="detected",
+        )
+
+    # roi_proposed 등 기타
+    return ChatResponse(
+        reply="ROI 뷰어에서 영역을 확인하고 확정해 주세요.",
+        next_stage="await_confirm",
+    )

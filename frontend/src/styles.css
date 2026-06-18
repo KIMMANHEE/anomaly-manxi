@@ -1,0 +1,384 @@
+:root {
+  --bg: #0f172a;
+  --panel: #1e293b;
+  --panel-2: #172033;
+  --border: #334155;
+  --text: #e2e8f0;
+  --muted: #94a3b8;
+  --accent: #38bdf8;
+  --accent-2: #22c55e;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: system-ui, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic",
+    sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-header {
+  padding: 8px 14px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.badge {
+  font-size: 11px;
+  font-weight: 500;
+  color: #0f172a;
+  background: var(--accent);
+  border-radius: 10px;
+  padding: 1px 8px;
+}
+
+.app-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1.1fr 1.3fr;
+  gap: 8px;
+  padding: 8px;
+  min-height: 0;
+}
+
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.col-left .viewer-panel,
+.col-right .viewer-panel {
+  flex: 1;
+  min-height: 0;
+}
+
+/* ---------- 뷰어 패널 ---------- */
+.viewer-panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.viewer-panel.drag-over {
+  outline: 2px dashed var(--accent);
+  outline-offset: -4px;
+}
+
+.panel-title {
+  padding: 6px 10px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stage-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 80px;
+  background:
+    repeating-conic-gradient(#0b1220 0% 25%, #111a2e 0% 50%) 50% / 20px 20px;
+  overflow: hidden;
+}
+
+.stage-wrap.heatmap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.heatmap-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.drop-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--muted);
+  padding: 16px;
+  pointer-events: none;
+}
+
+.roi-status {
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+}
+
+/* ---------- 툴바 ---------- */
+.toolbar {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.tool {
+  font-size: 11px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.tool:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.tool.active {
+  background: var(--accent);
+  color: #0f172a;
+  border-color: var(--accent);
+}
+
+.tool.primary {
+  background: var(--accent-2);
+  border-color: var(--accent-2);
+  color: #0f172a;
+}
+
+.tool:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ---------- 리스트박스 ---------- */
+.listbox {
+  border-top: 1px solid var(--border);
+  background: var(--panel-2);
+  max-height: 34%;
+  display: flex;
+  flex-direction: column;
+}
+
+.listbox-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.link-btn {
+  background: none;
+  border: none;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.listbox-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  flex: 1;
+}
+
+.listbox-items li {
+  padding: 3px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.listbox-items li:hover {
+  background: #243047;
+}
+
+.listbox-items li.selected {
+  background: var(--accent);
+  color: #0f172a;
+}
+
+.listbox-items li.muted {
+  cursor: default;
+  color: var(--muted);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 12px;
+  padding: 6px 10px;
+}
+
+/* ---------- 채팅 ---------- */
+.chat-panel {
+  flex: 1;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.chat-messages {
+  flex: 1;
+  overflow: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bubble {
+  max-width: 85%;
+  padding: 7px 11px;
+  border-radius: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.bubble.assistant {
+  align-self: flex-start;
+  background: #243047;
+  border-bottom-left-radius: 3px;
+}
+
+.bubble.user {
+  align-self: flex-end;
+  background: var(--accent);
+  color: #0f172a;
+  border-bottom-right-radius: 3px;
+}
+
+.bubble.typing {
+  color: var(--muted);
+}
+
+.chat-input {
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.chat-input textarea {
+  flex: 1;
+  resize: none;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 7px 9px;
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.chat-input button {
+  align-self: stretch;
+  padding: 0 16px;
+  background: var(--accent);
+  color: #0f172a;
+  border: none;
+  border-radius: 6px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chat-input button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ---------- 결함 측정표 ---------- */
+.defect-table-wrap {
+  border-top: 1px solid var(--border);
+  background: var(--panel-2);
+  max-height: 42%;
+  display: flex;
+  flex-direction: column;
+}
+
+.defect-table-title {
+  padding: 5px 10px;
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.defect-table-scroll {
+  overflow: auto;
+}
+
+.defect-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.defect-table th,
+.defect-table td {
+  padding: 3px 6px;
+  text-align: right;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.defect-table th:nth-child(2),
+.defect-table td:nth-child(2) {
+  text-align: left;
+}
+
+.defect-table thead th {
+  position: sticky;
+  top: 0;
+  background: #243047;
+}
+
+.defect-table tbody tr {
+  cursor: pointer;
+}
+
+.defect-table tbody tr:hover {
+  background: #243047;
+}
+
+.defect-table tbody tr.selected {
+  background: var(--accent);
+  color: #0f172a;
+}
