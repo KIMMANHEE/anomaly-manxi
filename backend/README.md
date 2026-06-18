@@ -38,5 +38,5 @@ app/
   services/
     roi_refine.py    # ROI 정밀화 (Phase 2 자리)
     mock_detection.py# mock 검출 (Phase 3에서 PyTorch로 교체)
-    measurements.py  # 측정 계산 (roundness 등)
+    measurements.py  # 측정 계산 (width/height/length/area/diameter/perimeter)
 ```

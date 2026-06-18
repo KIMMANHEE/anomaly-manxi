@@ -4,7 +4,7 @@ Phase 1에서는 외부 의존성(OpenCV) 없이 numpy만으로 boolean 마스�
 측정값을 계산한다. Phase 3에서 동일한 인터페이스를 cv2 contour 기반 구현으로
 교체할 수 있다 (`measure_mask` 시그니처 유지).
 
-roundness(원형도, 사용자가 말한 "lotus") = 4*pi*area / perimeter^2.
+측정 항목: width, height, length, area, diameter, perimeter, pixel_positions.
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def perimeter_of_mask(mask: np.ndarray) -> tuple[float, np.ndarray]:
 def measure_mask(mask: np.ndarray, max_positions: int = 200) -> dict:
     """boolean/0-1 마스크에서 결함 측정값을 계산한다.
 
-    반환 키: width, height, length, area, diameter, perimeter, roundness,
+    반환 키: width, height, length, area, diameter, perimeter,
     pixel_positions(list[{"x", "y"}]).
     좌표계는 x=col, y=row (이미지 픽셀 기준).
     """
@@ -46,7 +46,7 @@ def measure_mask(mask: np.ndarray, max_positions: int = 200) -> dict:
     if xs.size == 0:
         return {
             "width": 0.0, "height": 0.0, "length": 0.0, "area": 0.0,
-            "diameter": 0.0, "perimeter": 0.0, "roundness": 0.0,
+            "diameter": 0.0, "perimeter": 0.0,
             "pixel_positions": [],
         }
 
@@ -61,13 +61,6 @@ def measure_mask(mask: np.ndarray, max_positions: int = 200) -> dict:
 
     # 등가 원 지름
     diameter = 2.0 * math.sqrt(area / math.pi)
-
-    # 원형도(roundness): 4*pi*area / perimeter^2, [0, 1]로 클램프
-    if perimeter > 0:
-        roundness = (4.0 * math.pi * area) / (perimeter * perimeter)
-    else:
-        roundness = 0.0
-    roundness = max(0.0, min(1.0, roundness))
 
     # 주축(major axis) 길이: 좌표 공분산의 최대 고유값 기반 등가 타원 추정
     coords = np.column_stack((xs, ys)).astype(float)
@@ -96,6 +89,5 @@ def measure_mask(mask: np.ndarray, max_positions: int = 200) -> dict:
         "area": area,
         "diameter": float(diameter),
         "perimeter": float(perimeter),
-        "roundness": float(roundness),
         "pixel_positions": pixel_positions,
     }

@@ -143,7 +143,6 @@ def run_detection(image: Image.Image, roi: Roi) -> DetectResponse:
                     area=meas["area"],
                     diameter=meas["diameter"],
                     perimeter=meas["perimeter"],
-                    roundness=meas["roundness"],
                     pixel_positions=[Point(**p) for p in meas["pixel_positions"]],
                 ),
             )

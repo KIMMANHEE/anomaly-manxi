@@ -23,24 +23,20 @@ def test_filled_square_measurements():
     assert math.isclose(res["diameter"], 2 * math.sqrt(400 / math.pi), rel_tol=1e-6)
     # 둘레 픽셀(테두리) = 20*4 - 4 = 76
     assert res["perimeter"] == 76.0
+    # 'lotus'(roundness)는 측정 항목에서 제외됨
+    assert "roundness" not in res
 
 
-def test_disk_roundness_near_one():
-    """원형에 가까운 마스크는 roundness가 1에 근접해야 한다."""
+def test_disk_diameter_matches_area():
+    """원형 마스크의 등가 지름이 면적과 일관적인지 확인."""
     h = w = 201
     yy, xx = np.mgrid[0:h, 0:w]
     r = 60
     disk = (xx - 100) ** 2 + (yy - 100) ** 2 <= r * r
     res = measure_mask(disk)
-    assert 0.7 <= res["roundness"] <= 1.0
-    assert res["roundness"] > 0.7
-
-
-def test_roundness_in_range_for_square():
-    m = np.zeros((80, 80), dtype=bool)
-    m[10:50, 10:50] = True
-    res = measure_mask(m)
-    assert 0.0 <= res["roundness"] <= 1.0
+    assert math.isclose(res["diameter"], 2 * math.sqrt(res["area"] / math.pi), rel_tol=1e-6)
+    # 등가 지름은 실제 지름(2r)에 근접
+    assert abs(res["diameter"] - 2 * r) < 4
 
 
 def test_perimeter_coords_shape():

@@ -22,7 +22,6 @@ function Row({ defect }: { defect: Defect }) {
       <td>{fmt(m.area, 0)}</td>
       <td>{fmt(m.diameter)}</td>
       <td>{fmt(m.perimeter)}</td>
-      <td>{fmt(m.roundness, 3)}</td>
       <td>{m.pixel_positions.length}</td>
     </tr>
   );
@@ -53,7 +52,6 @@ export default function DefectResultTable() {
                 <th>area</th>
                 <th>diameter</th>
                 <th>perimeter</th>
-                <th title="원형도 = 4π·area/perimeter²">roundness</th>
                 <th title="윤곽 픽셀 개수">px</th>
               </tr>
             </thead>

@@ -45,7 +45,6 @@ export interface DefectMeasurements {
   area: number;
   diameter: number;
   perimeter: number;
-  roundness: number;
   pixel_positions: Point[];
 }
 
