@@ -12,6 +12,7 @@ export default function ChatPanel() {
   const roi = useAppStore((s) => s.roi);
   const setRoi = useAppStore((s) => s.setRoi);
   const resetSession = useAppStore((s) => s.resetSession);
+  const applySegmentOp = useAppStore((s) => s.applySegmentOp);
 
   const inspectionImages = useAppStore((s) => s.inspectionImages);
   const selectedId = useAppStore((s) => s.selectedInspectionId);
@@ -41,6 +42,7 @@ export default function ChatPanel() {
       pushMessage({ role: "assistant", content: res.reply });
       setStage(res.next_stage);
       if (res.proposed_roi) setRoi(res.proposed_roi);
+      if (res.segment_op) applySegmentOp(res.segment_op);
     } catch (err) {
       pushMessage({
         role: "assistant",
