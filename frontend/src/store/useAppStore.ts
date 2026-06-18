@@ -40,7 +40,16 @@ interface AppState {
   pushMessage: (m: ChatMessage) => void;
   setStage: (s: ChatStage) => void;
   setBusy: (b: boolean) => void;
+
+  // 대화/ROI/검출 초기화 (이미지 목록은 유지)
+  resetSession: () => void;
 }
+
+const INITIAL_GREETING: ChatMessage = {
+  role: "assistant",
+  content:
+    "안녕하세요. 검사할 이미지를 좌측 상단에 드래그&드롭으로 올린 뒤, 검사할 영역을 알려 주세요. ROI 뷰어에 직접 박스를 그려도 됩니다.",
+};
 
 export const useAppStore = create<AppState>((set) => ({
   inspectionImages: [],
@@ -53,13 +62,7 @@ export const useAppStore = create<AppState>((set) => ({
   detect: null,
   selectedDefectId: null,
 
-  messages: [
-    {
-      role: "assistant",
-      content:
-        "안녕하세요. 검사할 이미지를 좌측 상단에 드래그&드롭으로 올린 뒤, 검사할 영역을 알려 주세요. ROI 뷰어에 직접 박스를 그려도 됩니다.",
-    },
-  ],
+  messages: [INITIAL_GREETING],
   stage: "await_region",
   busy: false,
 
@@ -98,4 +101,15 @@ export const useAppStore = create<AppState>((set) => ({
   pushMessage: (m) => set((s) => ({ messages: [...s.messages, m] })),
   setStage: (stage) => set({ stage }),
   setBusy: (busy) => set({ busy }),
+
+  resetSession: () =>
+    set({
+      messages: [INITIAL_GREETING],
+      stage: "await_region",
+      roi: null,
+      roiConfirmed: false,
+      detect: null,
+      selectedDefectId: null,
+      busy: false,
+    }),
 }));

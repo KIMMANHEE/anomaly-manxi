@@ -43,6 +43,24 @@ export async function postRoiRefine(
   return r.json();
 }
 
+export interface RoiAutoResponse {
+  roi: Roi;
+  note: string;
+}
+
+export async function postRoiAuto(
+  image_width: number,
+  image_height: number,
+): Promise<RoiAutoResponse> {
+  const r = await fetch("/api/roi/auto", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ image_width, image_height }),
+  });
+  if (!r.ok) throw new Error(`roi/auto 실패: ${r.status}`);
+  return r.json();
+}
+
 export async function postDetect(file: File, roi: Roi): Promise<DetectResult> {
   const fd = new FormData();
   fd.append("image", file, file.name);

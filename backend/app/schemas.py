@@ -76,6 +76,19 @@ class RoiRefineResponse(BaseModel):
 
 
 # --------------------------------------------------------------------------- #
+# /api/roi/auto  (검사 이미지 로드 시 VLM 자동 ROI — Phase 1 placeholder)
+# --------------------------------------------------------------------------- #
+class RoiAutoRequest(BaseModel):
+    image_width: int
+    image_height: int
+
+
+class RoiAutoResponse(BaseModel):
+    roi: Roi
+    note: str
+
+
+# --------------------------------------------------------------------------- #
 # /api/detect
 # --------------------------------------------------------------------------- #
 class DefectMeasurements(BaseModel):

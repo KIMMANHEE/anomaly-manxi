@@ -142,6 +142,56 @@ body {
   border-top: 1px solid var(--border);
 }
 
+.stage-wrap:focus {
+  outline: none;
+}
+
+/* 줌/팬 안내 + 결함 hover 측정값 박스 */
+.viewer-hint {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  font-size: 11px;
+  color: var(--muted);
+  background: rgba(15, 23, 42, 0.7);
+  padding: 2px 8px;
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+.defect-tooltip {
+  position: absolute;
+  z-index: 5;
+  min-width: 140px;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 11px;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+
+.defect-tooltip-head {
+  font-weight: 600;
+  margin-bottom: 4px;
+  color: #fdba74;
+}
+
+.defect-tooltip-grid {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 1px 10px;
+}
+
+.defect-tooltip-grid span:nth-child(odd) {
+  color: var(--muted);
+}
+
+.defect-tooltip-grid span:nth-child(even) {
+  text-align: right;
+}
+
 /* ---------- 툴바 ---------- */
 .toolbar {
   display: flex;

@@ -8,7 +8,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from app.schemas import ChatRequest, ChatResponse, Roi, RoiShape
-from app.services.roi_refine import refine_roi
+from app.services.roi_refine import adjust_roi, has_adjust_intent, refine_roi
 
 router = APIRouter()
 
@@ -18,10 +18,24 @@ def chat(req: ChatRequest) -> ChatResponse:
     stage = req.stage
 
     if stage == "await_region":
+        iw = req.image_width or 1024
+        ih = req.image_height or 1024
+        has_roi = req.rough_roi and (req.rough_roi.width > 0 or req.rough_roi.points)
+
+        # 이미 ROI가 있고 메시지가 '조정' 의도면 프롬프트로 ROI를 옮기/키우/줄인다
+        if has_roi and has_adjust_intent(req.message):
+            adjusted = adjust_roi(req.rough_roi, req.message, iw, ih)
+            return ChatResponse(
+                reply=(
+                    "요청하신 대로 ROI를 조정했습니다. ROI 뷰어에서 확인하시고, "
+                    "더 조정하려면 말씀해 주세요. 맞으면 '확정 & 검사'를 눌러 주세요."
+                ),
+                next_stage="await_region",
+                proposed_roi=adjusted,
+            )
+
         # 사용자가 대략 영역을 그려두었으면 ROI 제안으로, 아니면 안내
-        if req.rough_roi and (req.rough_roi.width > 0 or req.rough_roi.points):
-            iw = req.image_width or 1024
-            ih = req.image_height or 1024
+        if has_roi:
             refined = refine_roi(req.rough_roi, iw, ih)
             return ChatResponse(
                 reply=(

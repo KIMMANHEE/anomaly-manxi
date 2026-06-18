@@ -74,10 +74,17 @@ def measure_mask(mask: np.ndarray, max_positions: int = 200) -> dict:
         length = 1.0
     length = max(length, max(width, height) * 0.0)  # 음수 방지
 
-    # 대표 픽셀 좌표(경계에서 균등 샘플링)
+    # 대표 픽셀 좌표(경계점을 윤곽선 순서로 정렬 후 균등 샘플링).
+    # np.argwhere는 래스터(행 우선) 순서라 닫힌 윤곽선으로 이으면 지그재그가 된다.
+    # mock 결함은 볼록한 가우시안 블롭이므로 무게중심 기준 각도로 정렬하면
+    # 깔끔한 외곽선 순서가 된다(Phase 3에서 cv2.findContours로 교체).
     if boundary.shape[0] > 0:
-        step = max(1, boundary.shape[0] // max_positions)
-        sampled = boundary[::step][:max_positions]
+        cy = boundary[:, 0].mean()
+        cx = boundary[:, 1].mean()
+        angles = np.arctan2(boundary[:, 0] - cy, boundary[:, 1] - cx)
+        ordered = boundary[np.argsort(angles)]
+        step = max(1, ordered.shape[0] // max_positions)
+        sampled = ordered[::step][:max_positions]
         pixel_positions = [{"x": int(c), "y": int(r)} for r, c in sampled]
     else:
         pixel_positions = []

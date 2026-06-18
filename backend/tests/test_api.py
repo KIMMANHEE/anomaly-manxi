@@ -56,6 +56,37 @@ def test_roi_refine_clamps():
     assert refined["x"] >= 10
 
 
+def test_roi_auto_returns_centered_box():
+    r = client.post("/api/roi/auto", json={"image_width": 1000, "image_height": 800})
+    assert r.status_code == 200
+    roi = r.json()["roi"]
+    assert roi["shape"] == "rect"
+    # 중앙 ~70% 영역 (15% 마진)
+    assert roi["x"] == 150
+    assert roi["y"] == 120
+    assert roi["width"] == 700
+    assert roi["height"] == 560
+
+
+def test_chat_adjusts_roi_from_prompt():
+    payload = {
+        "message": "오른쪽으로 옮기고 더 넓게",
+        "stage": "await_region",
+        "image_width": 1000,
+        "image_height": 800,
+        "rough_roi": {"shape": "rect", "x": 100, "y": 100, "width": 200, "height": 200},
+    }
+    r = client.post("/api/chat", json=payload)
+    body = r.json()
+    # 조정 의도는 await_region을 유지하고 조정된 ROI를 제안한다
+    assert body["next_stage"] == "await_region"
+    proposed = body["proposed_roi"]
+    assert proposed is not None
+    # 오른쪽 이동 → x 증가, 확대 → width 증가
+    assert proposed["x"] > 100
+    assert proposed["width"] > 200
+
+
 def test_detect_returns_heatmap_and_defects():
     roi = {"shape": "rect", "x": 50, "y": 50, "width": 150, "height": 150}
     files = {"image": ("test.png", _png_bytes(), "image/png")}
