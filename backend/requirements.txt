@@ -1,0 +1,11 @@
+fastapi==0.111.0
+uvicorn[standard]==0.30.1
+pydantic==2.7.4
+python-multipart==0.0.9
+numpy==1.26.4
+pillow==10.3.0
+# Phase 3에서 실제 측정/검출에 사용 (현재 mock 경로는 numpy/pillow만으로 동작):
+# opencv-python-headless==4.10.0.84
+# torch==2.* (사용자 GPU 머신)
+pytest==8.2.2
+httpx==0.27.0
