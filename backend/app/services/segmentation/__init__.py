@@ -1,0 +1,66 @@
+"""ROI 자동 분할 — 모델 레지스트리 + 채팅 명령 파싱.
+
+여러 세그멘테이션 모델(SAM2/SAM2Refiner/SAM3/EdgeSAM/mock)을 교체 선택할 수 있다.
+요청 모델이 현재 환경에서 unavailable이면 mock으로 fallback 한다.
+"""
+from __future__ import annotations
+
+from PIL import Image
+
+from app.schemas import SegmentModelInfo, SegmentRegion, SegmentResponse
+from app.services.segmentation.commands import parse_segment_command
+from app.services.segmentation.mock_model import MockSegmentation, mock_segments
+from app.services.segmentation.registry import (
+    DEFAULT_MODEL,
+    get_model,
+    list_model_infos,
+)
+
+__all__ = [
+    "parse_segment_command",
+    "list_model_infos",
+    "run_segmentation",
+    "auto_segment",
+    "mock_segments",
+    "DEFAULT_MODEL",
+]
+
+
+def run_segmentation(
+    image: Image.Image, model_id: str | None, max_regions: int = 10
+) -> SegmentResponse:
+    """선택 모델로 분할. unavailable이면 mock fallback."""
+    model = get_model(model_id)
+    requested = model_id or DEFAULT_MODEL
+    if model.is_available():
+        segments = model.segment(image, max_regions)
+        return SegmentResponse(
+            segments=segments,
+            note=f"{model.label} 모델로 {len(segments)}개 영역을 분할했습니다.",
+            model=model.id,
+            model_label=model.label,
+            fallback=False,
+        )
+    # fallback → mock
+    mock = MockSegmentation()
+    segments = mock.segment(image, max_regions)
+    reason = (
+        "구현 예정 모델입니다."
+        if model.status == "planned"
+        else "필요한 라이브러리/체크포인트가 설치되지 않았습니다."
+    )
+    return SegmentResponse(
+        segments=segments,
+        note=(
+            f"'{model.label}'을(를) 사용할 수 없어({reason}) mock 분할로 대체했습니다. "
+            "실제 추론은 모델 설치 후 가능합니다."
+        ),
+        model="mock",
+        model_label=mock.label,
+        fallback=True,
+    )
+
+
+def auto_segment(image_width: int, image_height: int, max_regions: int = 3) -> list[SegmentRegion]:
+    """하위호환: width/height만으로 mock 분할(테스트/레거시)."""
+    return mock_segments(image_width, image_height, max_regions)

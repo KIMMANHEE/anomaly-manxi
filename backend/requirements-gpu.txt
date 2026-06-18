@@ -1,0 +1,14 @@
+# GPU(선택) 의존성 — 실제 SAM2 추론을 사용할 때만 설치한다.
+# 사용자 PC(예: RTX 3090 24GB)에서:
+#   1) CUDA 버전에 맞는 torch 설치 (https://pytorch.org 참고)
+#        예) pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+#   2) SAM2 설치: pip install "git+https://github.com/facebookresearch/sam2.git"
+#   3) 체크포인트 다운로드 후 환경변수 지정:
+#        export SAM2_CHECKPOINT=/path/to/sam2.1_hiera_large.pt
+#        export SAM2_MODEL_CFG=configs/sam2.1/sam2.1_hiera_l.yaml
+#
+# 아래는 참고용(버전은 환경에 맞게 조정). torch는 위 안내대로 별도 설치 권장.
+# torch>=2.5
+# torchvision>=0.20
+# sam2 @ git+https://github.com/facebookresearch/sam2.git
+opencv-python-headless>=4.10

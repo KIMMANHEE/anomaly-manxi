@@ -1,0 +1,55 @@
+"""세그멘테이션 모델 추상 인터페이스 + 공통 유틸.
+
+새 모델을 추가하려면 `SegmentationModel`을 상속해 `is_available`/`segment`를
+구현하고 `registry.py`에 등록하면 된다(향후 모델 확장 지점).
+"""
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+
+from PIL import Image
+
+from app.schemas import SegmentModelInfo, SegmentRegion
+
+# 영역별 표시 색상 팔레트(인덱스 순환)
+PALETTE = [
+    "#38bdf8",  # sky
+    "#f97316",  # orange
+    "#a855f7",  # violet
+    "#22c55e",  # green
+    "#eab308",  # yellow
+    "#ec4899",  # pink
+    "#14b8a6",  # teal
+    "#f43f5e",  # rose
+]
+
+
+class SegmentationModel(ABC):
+    """ROI 자동 분할 모델 공통 인터페이스."""
+
+    id: str = "base"
+    label: str = "Base"
+    status: str = "planned"           # "implemented" | "planned"
+    features: str = ""
+    use_cases: str = ""
+    expected_effects: str = ""
+    requires: tuple[str, ...] = ()
+
+    @abstractmethod
+    def is_available(self) -> bool:
+        """현재 환경에서 추론 가능한지(의존성/체크포인트 설치 여부)."""
+
+    @abstractmethod
+    def segment(self, image: Image.Image, max_regions: int) -> list[SegmentRegion]:
+        """이미지를 최대 max_regions개의 영역으로 분할."""
+
+    def info(self) -> SegmentModelInfo:
+        return SegmentModelInfo(
+            id=self.id,
+            label=self.label,
+            status=self.status,  # type: ignore[arg-type]
+            available=self.is_available(),
+            features=self.features,
+            use_cases=self.use_cases,
+            expected_effects=self.expected_effects,
+        )

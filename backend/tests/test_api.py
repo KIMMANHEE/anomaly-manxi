@@ -87,11 +87,29 @@ def test_chat_adjusts_roi_from_prompt():
     assert proposed["width"] > 200
 
 
-def test_segment_returns_regions():
-    r = client.post("/api/segment", json={"image_width": 1200, "image_height": 600})
+def test_segment_models_list():
+    r = client.get("/api/segment/models")
     assert r.status_code == 200
-    segs = r.json()["segments"]
-    assert len(segs) >= 2
+    models = r.json()
+    ids = {m["id"] for m in models}
+    assert {"sam2", "sam2_refiner", "sam3", "edge_sam", "mock"}.issubset(ids)
+    sam2 = next(m for m in models if m["id"] == "sam2")
+    # 이 환경엔 torch/sam2 미설치 → 사용 불가
+    assert sam2["available"] is False
+    assert sam2["status"] == "implemented"
+    assert next(m for m in models if m["id"] == "mock")["available"] is True
+
+
+def test_segment_returns_regions_with_max_and_fallback():
+    files = {"image": ("test.png", _png_bytes(400, 300), "image/png")}
+    r = client.post("/api/segment", files=files, data={"model": "sam2", "max_regions": 5})
+    assert r.status_code == 200
+    body = r.json()
+    # sam2 미설치 → mock fallback
+    assert body["fallback"] is True
+    assert body["model"] == "mock"
+    segs = body["segments"]
+    assert len(segs) == 5            # max_regions 반영
     assert segs[0]["is_roi"] is True
     assert len(segs[0]["points"]) >= 8
 
@@ -106,6 +124,18 @@ def test_chat_returns_segment_op():
     assert body["segment_op"]["op"] == "rename"
     assert body["segment_op"]["target_id"] == 2
     assert body["segment_op"]["name"] == "tab"
+
+
+def test_chat_resegment_and_set_model():
+    r = client.post("/api/chat", json={"message": "영역 8개로 나눠줘", "stage": "await_region"})
+    op = r.json()["segment_op"]
+    assert op["op"] == "resegment"
+    assert op["max_regions"] == 8
+
+    r2 = client.post("/api/chat", json={"message": "SAM2로 분할해줘", "stage": "await_region"})
+    op2 = r2.json()["segment_op"]
+    assert op2["op"] == "set_model"
+    assert op2["model"] == "sam2"
 
 
 def test_detect_returns_heatmap_and_defects():

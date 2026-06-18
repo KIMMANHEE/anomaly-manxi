@@ -34,6 +34,25 @@ def perimeter_of_mask(mask: np.ndarray) -> tuple[float, np.ndarray]:
     return float(coords.shape[0]), coords
 
 
+def mask_to_polygon(mask: np.ndarray, max_points: int = 80) -> list[dict]:
+    """boolean 마스크의 외곽 경계를 무게중심 각도순으로 정렬한 폴리곤으로 반환.
+
+    SAM2 등 세그멘테이션 마스크 → ROI 폴리곤(`SegmentRegion.points`) 변환에 쓴다.
+    반환: [{"x": int, "y": int}, …] (x=col, y=row). 경계가 없으면 [].
+    """
+    m = mask.astype(bool)
+    _, boundary = perimeter_of_mask(m)
+    if boundary.shape[0] == 0:
+        return []
+    cy = boundary[:, 0].mean()
+    cx = boundary[:, 1].mean()
+    angles = np.arctan2(boundary[:, 0] - cy, boundary[:, 1] - cx)
+    ordered = boundary[np.argsort(angles)]
+    step = max(1, ordered.shape[0] // max_points)
+    sampled = ordered[::step][:max_points]
+    return [{"x": int(c), "y": int(r)} for r, c in sampled]
+
+
 def measure_mask(mask: np.ndarray, max_positions: int = 200) -> dict:
     """boolean/0-1 마스크에서 결함 측정값을 계산한다.
 
