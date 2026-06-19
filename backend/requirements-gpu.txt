@@ -11,6 +11,19 @@
 # torch>=2.5
 # torchvision>=0.20
 # sam2 @ git+https://github.com/facebookresearch/sam2.git
-# opencv-contrib(ximgproc 포함) — SAM2Refiner의 가이디드 필터 경계 정밀화에 사용.
+# opencv-contrib(ximgproc 포함) — SAM2Refiner(룰베이스)의 가이디드 필터 경계 정밀화에 사용.
 # (contrib 없이 일반 opencv-python-headless여도 SAM2Refiner는 모폴로지 평활로 폴백 동작)
 opencv-contrib-python-headless>=4.10
+scipy>=1.10
+
+# SAM2Refiner(딥러닝) 사용 시(선택) — SAMRefiner(ICLR'25) 연동. pip 패키지가 아니라 저장소
+# 클론 + import 형태라 별도 설치한다(미설치 시 sam2_refiner_dl은 룰베이스 정밀화로 폴백):
+#   git clone https://github.com/linyq2117/samrefiner.git
+#   cd samrefiner && pip install -e segment-anything   # SAM v1 백본
+#   pip install FastGeodis --no-build-isolation --no-cache-dir
+#   # 'from sam_refiner import sam_refiner' 가 되도록 PYTHONPATH 또는 설치 구성
+#   # (HQ-SAM 사용 시 timm==0.6.13 추가)
+# 체크포인트(~2.5GB): sam_vit_h_4b8939.pth
+#   wget https://dl.fbaipublicfiles.com/segment_anything/sam_vit_h_4b8939.pth
+#   export SAMREFINER_SAM_CHECKPOINT=/path/to/sam_vit_h_4b8939.pth
+#   # 메모리 부족 시 SAMREFINER_MODEL_TYPE=vit_l 또는 vit_b 로 낮춘다.
