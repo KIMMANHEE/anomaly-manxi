@@ -11,4 +11,6 @@
 # torch>=2.5
 # torchvision>=0.20
 # sam2 @ git+https://github.com/facebookresearch/sam2.git
-opencv-python-headless>=4.10
+# opencv-contrib(ximgproc 포함) — SAM2Refiner의 가이디드 필터 경계 정밀화에 사용.
+# (contrib 없이 일반 opencv-python-headless여도 SAM2Refiner는 모폴로지 평활로 폴백 동작)
+opencv-contrib-python-headless>=4.10

@@ -2,7 +2,12 @@ import math
 
 import numpy as np
 
-from app.services.measurements import mask_to_polygon, measure_mask, perimeter_of_mask
+from app.services.measurements import (
+    mask_to_polygon,
+    measure_mask,
+    perimeter_of_mask,
+    refine_mask_edges,
+)
 
 
 def test_mask_to_polygon_square():
@@ -72,6 +77,36 @@ def test_pixel_positions_ordered_as_contour():
     # 각도가 (마지막→처음 wrap 1회를 제외하고) 단조 증가해야 한다
     wraps = sum(1 for a, b in zip(angles, angles[1:]) if b < a)
     assert wraps <= 1
+
+
+def test_refine_mask_edges_preserves_shape_and_type():
+    """SAM2Refiner 정밀화: 동일 shape·boolean 반환, 잡음 있어도 사각형 유지.
+
+    cv2 미설치(개발 컨테이너)면 입력 마스크를 그대로 반환하고, 설치돼 있으면
+    정밀화 결과를 반환한다. 어느 경로든 크래시 없이 유효한 마스크여야 한다.
+    """
+    rng = np.random.default_rng(0)
+    mask = np.zeros((64, 64), dtype=bool)
+    mask[16:48, 16:48] = True
+    # 경계 근처 잡음(일부 픽셀 뒤집기)
+    noise = rng.random((64, 64)) < 0.03
+    noisy = mask ^ noise
+    guide = np.zeros((64, 64, 3), dtype=np.uint8)
+    guide[16:48, 16:48] = 200
+
+    out = refine_mask_edges(noisy, guide)
+    assert out.shape == mask.shape
+    assert out.dtype == bool
+    assert out.any()  # 비어버리지 않음
+    # 중심부는 전경으로 유지(정밀화/폴백 어느 경로든)
+    assert out[32, 32]
+
+
+def test_refine_mask_edges_empty():
+    empty = np.zeros((20, 20), dtype=bool)
+    out = refine_mask_edges(empty, np.zeros((20, 20, 3), dtype=np.uint8))
+    assert out.shape == empty.shape
+    assert not out.any()
 
 
 def test_perimeter_coords_shape():

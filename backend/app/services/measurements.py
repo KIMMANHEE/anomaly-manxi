@@ -9,6 +9,7 @@ Phase 1에서는 외부 의존성(OpenCV) 없이 numpy만으로 boolean 마스�
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 
@@ -82,6 +83,76 @@ def mask_to_polygon(mask: np.ndarray, max_points: int = 80) -> list[dict]:
     except Exception:
         # cv2 미설치/오류 → numpy 각도정렬 폴백
         return _polygon_angle_sort(m.astype(bool), max_points)
+
+
+def _largest_component(mask: np.ndarray) -> np.ndarray:
+    """가장 큰 연결요소만 남긴 boolean 마스크(파편 제거). cv2 없으면 원본 반환."""
+    try:
+        import cv2
+    except Exception:
+        return mask
+    m = np.ascontiguousarray(mask.astype(np.uint8))
+    num, labels = cv2.connectedComponents(m)
+    if num <= 2:  # 배경(0) + 단일 요소(1)
+        return mask
+    # label 0=배경 제외, 면적 최대 컴포넌트 선택
+    counts = np.bincount(labels.ravel())
+    counts[0] = 0
+    keep = int(counts.argmax())
+    return labels == keep
+
+
+def refine_mask_edges(mask: np.ndarray, guide_rgb: np.ndarray) -> np.ndarray:
+    """SAM2 마스크 경계를 원본 이미지 에지에 스냅하는 룰베이스 정밀화.
+
+    SAM2 마스크 디코더는 256×256에서 보간되어 고해상도 경계가 뭉개진다. 가이디드 필터로
+    마스크 확률을 원본(guide) 에지에 정렬한 뒤 모폴로지 정리·최대 연결요소 유지로 다듬는다.
+
+    의존성 단계적 폴백:
+      - cv2.ximgproc.guidedFilter(opencv-contrib) 있으면 에지 스냅 → 가장 정밀.
+      - base cv2만 있으면 모폴로지+가우시안 평활만.
+      - cv2 자체가 없으면(개발 컨테이너) 입력 마스크를 그대로 반환.
+    파라미터는 env로 조정: SAM2REFINER_GUIDED_RADIUS(기본 8), SAM2REFINER_GUIDED_EPS(기본 1e-3).
+    반환: boolean ndarray(입력과 동일 shape).
+    """
+    m = mask.astype(bool)
+    if not m.any():
+        return m
+    try:
+        import cv2
+    except Exception:
+        return m  # cv2 미설치(개발 컨테이너) → 정밀화 생략
+
+    try:
+        radius = int(os.environ.get("SAM2REFINER_GUIDED_RADIUS", 8))
+    except ValueError:
+        radius = 8
+    try:
+        eps = float(os.environ.get("SAM2REFINER_GUIDED_EPS", 1e-3))
+    except ValueError:
+        eps = 1e-3
+
+    mask_f = m.astype(np.float32)
+    ximgproc = getattr(cv2, "ximgproc", None)
+    if ximgproc is not None and guide_rgb is not None:
+        # 원본 에지를 가이드로 마스크 확률을 정렬 → 경계가 실제 에지에 붙는다.
+        guide = np.ascontiguousarray(guide_rgb[..., :3].astype(np.uint8))
+        try:
+            mask_f = ximgproc.guidedFilter(guide, mask_f, radius, eps)
+        except Exception:
+            pass  # 실패 시 아래 모폴로지 평활로 진행
+    else:
+        # contrib 미설치: 가우시안 평활로 지그재그만 완화
+        k = max(1, radius) | 1  # 홀수 커널
+        mask_f = cv2.GaussianBlur(mask_f, (k, k), 0)
+
+    refined = (mask_f >= 0.5).astype(np.uint8)
+    # 작은 구멍·잔결 정리(open=잡티 제거, close=구멍 메움)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    refined = cv2.morphologyEx(refined, cv2.MORPH_OPEN, kernel)
+    refined = cv2.morphologyEx(refined, cv2.MORPH_CLOSE, kernel)
+    out = _largest_component(refined.astype(bool))
+    return out if out.any() else m  # 정밀화로 다 사라지면 원본 보존
 
 
 def measure_mask(mask: np.ndarray, max_positions: int = 200) -> dict:

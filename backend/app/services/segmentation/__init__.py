@@ -41,7 +41,7 @@ def run_segmentation(
         except Exception as exc:  # 추론 실패 → mock fallback + 원인 표면화
             logger.exception("%s 분할 실패", model.id)
             return _mock_fallback(
-                image, max_regions, model.label, f"SAM2 오류: {exc}"
+                image, max_regions, model.label, f"{model.label} 오류: {exc}"
             )
         if not segments:
             return SegmentResponse(
