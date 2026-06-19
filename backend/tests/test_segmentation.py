@@ -2,6 +2,7 @@ from PIL import Image
 
 from app.services.segmentation import (
     auto_segment,
+    mock_segments,
     parse_segment_command,
     run_segmentation,
 )
@@ -99,6 +100,43 @@ def test_dl_model_falls_back_to_mock_in_dev():
     assert res.fallback is True
     assert res.model == "mock"
     assert len(res.segments) == 3
+
+
+def test_dl_refinement_note_reports_fallback_in_dev():
+    # dev엔 SAMRefiner 미설치 → 정밀화 레인 설명에 '폴백'이 드러나야 한다(로그 없이 확인 가능).
+    note = get_model("sam2_refiner_dl").refinement_note()
+    assert note is not None
+    assert "폴백" in note
+
+
+def test_non_dl_models_have_no_refinement_note():
+    # 정밀화 레인 분기가 없는 모델은 기본 None.
+    assert get_model("sam2_refiner").refinement_note() is None
+    assert get_model("sam2").refinement_note() is None
+
+
+def test_run_segmentation_appends_refinement_note(monkeypatch):
+    # 가용 모델이 refinement_note를 주면 성공 note 끝에 괄호로 붙는다.
+    import app.services.segmentation as seg
+
+    class _FakeModel:
+        id = "fake"
+        label = "Fake"
+        status = "implemented"
+
+        def is_available(self):
+            return True
+
+        def segment(self, image, max_regions):
+            return mock_segments(image.width, image.height, 2)
+
+        def refinement_note(self):
+            return "테스트 정밀화"
+
+    monkeypatch.setattr(seg, "get_model", lambda _id: _FakeModel())
+    res = run_segmentation(Image.new("RGB", (200, 150), "white"), "fake", 2)
+    assert res.fallback is False
+    assert res.note.endswith("(테스트 정밀화)")
 
 
 def test_parse_no_command():

@@ -54,9 +54,13 @@ def run_segmentation(
                 model_label=model.label,
                 fallback=False,
             )
+        note = f"{model.label} 모델로 {len(segments)}개 영역을 분할했습니다."
+        detail = model.refinement_note()  # 실제 적용된 정밀화 레인(있으면)
+        if detail:
+            note = f"{note} ({detail})"
         return SegmentResponse(
             segments=segments,
-            note=f"{model.label} 모델로 {len(segments)}개 영역을 분할했습니다.",
+            note=note,
             model=model.id,
             model_label=model.label,
             fallback=False,

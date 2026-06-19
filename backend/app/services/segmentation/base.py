@@ -43,6 +43,14 @@ class SegmentationModel(ABC):
     def segment(self, image: Image.Image, max_regions: int) -> list[SegmentRegion]:
         """이미지를 최대 max_regions개의 영역으로 분할."""
 
+    def refinement_note(self) -> str | None:
+        """현재 환경에서 실제로 적용되는 정밀화 레인을 한 줄로 설명(없으면 None).
+
+        모델이 내부적으로 선택 의존성에 따라 동작이 달라질 때, 사용자가 로그를 보지 않고도
+        결과 note에서 무엇이 적용됐는지 알 수 있게 한다(예: 딥러닝 정밀화 vs 룰베이스 폴백).
+        """
+        return None
+
     def info(self) -> SegmentModelInfo:
         return SegmentModelInfo(
             id=self.id,
