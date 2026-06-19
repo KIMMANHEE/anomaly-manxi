@@ -51,6 +51,14 @@ class SegmentationModel(ABC):
         """
         return None
 
+    def comparison_report(self) -> str | None:
+        """직전 분할에 대한 추가 진단 리포트(여러 줄 가능, 없으면 None).
+
+        예: 딥러닝 정밀화 모델이 룰베이스 대비 영역별 IoU/픽셀차를 함께 보고해, 사용자가 모델을
+        바꿔가며 분할할 때 채팅에서 바로 효과를 수치로 확인하게 한다.
+        """
+        return None
+
     def info(self) -> SegmentModelInfo:
         return SegmentModelInfo(
             id=self.id,

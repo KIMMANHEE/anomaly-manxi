@@ -58,6 +58,9 @@ def run_segmentation(
         detail = model.refinement_note()  # 실제 적용된 정밀화 레인(있으면)
         if detail:
             note = f"{note} ({detail})"
+        report = model.comparison_report()  # 룰베이스 대비 IoU 비교 등(있으면)
+        if report:
+            note = f"{note}\n\n{report}"
         return SegmentResponse(
             segments=segments,
             note=note,
