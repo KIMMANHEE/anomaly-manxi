@@ -22,6 +22,22 @@ from app.services.segmentation.base import PALETTE, SegmentationModel
 
 _DEFAULT_CFG = "configs/sam2.1/sam2.1_hiera_l.yaml"
 
+# (cfg, ckpt, device) → SAM2AutomaticMaskGenerator. 모델을 매 요청 재로딩하지 않도록 캐시.
+_GENERATOR_CACHE: dict = {}
+
+
+def _get_generator(cfg: str, ckpt: str, device: str):
+    key = (cfg, ckpt, device)
+    gen = _GENERATOR_CACHE.get(key)
+    if gen is None:
+        from sam2.automatic_mask_generator import SAM2AutomaticMaskGenerator
+        from sam2.build_sam import build_sam2
+
+        model = build_sam2(cfg, ckpt, device=device, apply_postprocessing=False)
+        gen = SAM2AutomaticMaskGenerator(model)
+        _GENERATOR_CACHE[key] = gen
+    return gen
+
 
 class SAM2Segmentation(SegmentationModel):
     id = "sam2"
@@ -49,19 +65,20 @@ class SAM2Segmentation(SegmentationModel):
     def segment(self, image: Image.Image, max_regions: int) -> list[SegmentRegion]:
         import numpy as np
         import torch
-        from sam2.automatic_mask_generator import SAM2AutomaticMaskGenerator
-        from sam2.build_sam import build_sam2
 
         ckpt = os.environ["SAM2_CHECKPOINT"]
         cfg = os.environ.get("SAM2_MODEL_CFG", _DEFAULT_CFG)
         device = os.environ.get(
             "SAM2_DEVICE", "cuda" if torch.cuda.is_available() else "cpu"
         )
-        model = build_sam2(cfg, ckpt, device=device, apply_postprocessing=False)
-        generator = SAM2AutomaticMaskGenerator(model)
+        generator = _get_generator(cfg, ckpt, device)
 
         arr = np.array(image.convert("RGB"))
+        total_px = arr.shape[0] * arr.shape[1]
         masks = generator.generate(arr)
+
+        # 이미지 거의 전체를 덮는 배경 마스크 제외(개별 ROI 분간을 위해)
+        masks = [m for m in masks if m.get("area", 0) < 0.9 * total_px]
         # 면적 상위 max_regions개만 영역으로 사용
         masks.sort(key=lambda m: m.get("area", 0), reverse=True)
         masks = masks[: max(1, int(max_regions))]
