@@ -8,6 +8,8 @@
   SAM2_CHECKPOINT  : 체크포인트(.pt) 경로 (필수)
   SAM2_MODEL_CFG   : 모델 config (기본 configs/sam2.1/sam2.1_hiera_l.yaml)
   SAM2_DEVICE      : "cuda" | "cpu" (기본 cuda 가능 시 cuda)
+  SAM2_MAX_SIDE    : 추론 전 긴 변을 이 크기로 다운스케일(기본 2048).
+                     초고해상도 이미지의 CUDA OOM 방지. 0 이하면 리사이즈 안 함.
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ from app.services.measurements import mask_to_polygon
 from app.services.segmentation.base import PALETTE, SegmentationModel
 
 _DEFAULT_CFG = "configs/sam2.1/sam2.1_hiera_l.yaml"
+_DEFAULT_MAX_SIDE = 2048
 
 # (cfg, ckpt, device) → SAM2AutomaticMaskGenerator. 모델을 매 요청 재로딩하지 않도록 캐시.
 _GENERATOR_CACHE: dict = {}
@@ -73,9 +76,37 @@ class SAM2Segmentation(SegmentationModel):
         )
         generator = _get_generator(cfg, ckpt, device)
 
-        arr = np.array(image.convert("RGB"))
+        image = image.convert("RGB")
+        orig_w, orig_h = image.size
+
+        # 초고해상도 이미지는 추론 전 다운스케일(CUDA OOM 방지). 폴리곤은 원본 좌표로 복원.
+        try:
+            max_side = int(os.environ.get("SAM2_MAX_SIDE", _DEFAULT_MAX_SIDE))
+        except ValueError:
+            max_side = _DEFAULT_MAX_SIDE
+        scale = 1.0
+        if max_side > 0 and max(orig_w, orig_h) > max_side:
+            scale = max_side / max(orig_w, orig_h)
+            new_size = (max(1, round(orig_w * scale)), max(1, round(orig_h * scale)))
+            infer_image = image.resize(new_size, Image.BILINEAR)
+        else:
+            infer_image = image
+
+        arr = np.array(infer_image)
         total_px = arr.shape[0] * arr.shape[1]
-        masks = generator.generate(arr)
+        try:
+            masks = generator.generate(arr)
+        except torch.cuda.OutOfMemoryError:
+            # 다운스케일했는데도 OOM이면 캐시 비우고 한 번 더 작게 시도
+            torch.cuda.empty_cache()
+            half = (max(1, arr.shape[1] // 2), max(1, arr.shape[0] // 2))
+            infer_image = infer_image.resize(half, Image.BILINEAR)
+            scale *= half[0] / arr.shape[1]
+            arr = np.array(infer_image)
+            total_px = arr.shape[0] * arr.shape[1]
+            masks = generator.generate(arr)
+
+        inv = 1.0 / scale  # 추론 좌표 → 원본 픽셀
 
         # 이미지 거의 전체를 덮는 배경 마스크 제외(개별 ROI 분간을 위해)
         masks = [m for m in masks if m.get("area", 0) < 0.9 * total_px]
@@ -88,12 +119,20 @@ class SAM2Segmentation(SegmentationModel):
             poly = mask_to_polygon(np.asarray(m["segmentation"], dtype=bool))
             if len(poly) < 3:
                 continue
+            # 추론 좌표를 원본 이미지 픽셀로 복원(다운스케일한 경우)
+            points = [
+                Point(
+                    x=min(orig_w, round(p["x"] * inv)),
+                    y=min(orig_h, round(p["y"] * inv)),
+                )
+                for p in poly
+            ]
             segments.append(
                 SegmentRegion(
                     id=len(segments) + 1,
                     name="",
                     is_roi=True,
-                    points=[Point(**p) for p in poly],
+                    points=points,
                     color=PALETTE[i % len(PALETTE)],
                 )
             )
