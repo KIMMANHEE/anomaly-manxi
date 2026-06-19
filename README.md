@@ -34,7 +34,7 @@ anomaly-manxi/
 ## 개발 단계
 
 - **Phase 1 (완료)**: UI 전체 + 이미지/폴더 드래그드롭 + 다중 명명 세그먼트 ROI 워크플로우 + 채팅 + **mock 검출**. GPU 불필요.
-- **Phase 2 (진행 중)**: ROI 세그멘테이션 **모델 선택**(SAM2 / SAM2Refiner / SAM3 / EdgeSAM) — 아래 표 참고. **SAM2 실제 구현** → SAM2Refiner → (SAM3/EdgeSAM).
+- **Phase 2 (진행 중)**: ROI 세그멘테이션 **모델 선택**(SAM2 / SAM2Refiner / SAM3 / EdgeSAM) — 아래 표 참고. **SAM2·SAM2Refiner 구현** → (SAM3/EdgeSAM).
 - **Phase 3**: 실제 anomaly detection(PyTorch) + OpenCV 측정 + C++ 룰 모듈(pybind11).
 - **Phase 4 (선택)**: Electron 데스크톱 패키징.
 
@@ -47,7 +47,7 @@ ROI 뷰어 상단 드롭다운에서 모델을, 옆 입력란에서 **분할 영
 | 모델 | 상태 | 특징 | 기대효과 |
 |---|---|---|---|
 | **SAM2** | 구현 | Hiera ViT 기반 class-agnostic 자동 분할(Segment-Everything) | GPU에서 빠른 추론·높은 일반화. ROI 후보를 빠르게 확보 |
-| **SAM2Refiner** | 다음 단계 | 글로벌-로컬 크롭 정렬로 미세 에지 복원(고해상도 특화) | SAM2 대비 경계 정확도 향상 |
+| **SAM2Refiner** | 구현 | SAM2 분할 후 각 마스크 경계를 원본 에지에 스냅(가이디드 필터·모폴로지)하는 룰베이스 정밀화 | SAM2의 256×256 보간으로 뭉개진 경계를 실제 에지에 정렬 → 경계 정확도 향상 |
 | **SAM3** | 예정 | 텍스트 개념 분할(PCS) — 이름으로 특정 영역 분할 | 개념 기반 선택적 분할 |
 | **EdgeSAM** | 예정 | RepViT 경량·초고속 | 저전력·실시간 엣지 배포 |
 
@@ -134,7 +134,21 @@ export SAM2_MAX_SIDE=2048   # 기본값. 메모리 부족 시 1536/1024로 낮�
 ```
 
 - 다운스케일 후에도 OOM이면 캐시를 비우고 **절반 크기로 1회 자동 재시도**한다.
-- 트레이드오프: 리사이즈로 미세 에지가 다소 뭉개질 수 있다(정밀 경계는 SAM2Refiner로 보완 예정).
+- 트레이드오프: 리사이즈로 미세 에지가 다소 뭉개질 수 있다 → **드롭다운에서 `SAM2Refiner`를 고르면** 경계를 원본 에지에 다시 스냅해 보완한다(아래).
+
+##### SAM2Refiner — 경계 정밀화
+
+`SAM2Refiner`는 SAM2와 **같은 설치/체크포인트**를 쓰며 추가 다운로드가 없다. SAM2로 분할한 뒤
+각 마스크 경계를 **원본 이미지 에지에 스냅**(가이디드 필터 → 모폴로지 → 최대 연결요소)해
+SAM2의 256×256 보간으로 뭉개진 경계를 다듬는다. 드롭다운에서 `SAM2`/`SAM2Refiner`를 택일한다.
+
+- 가이디드 필터에는 `opencv-contrib`(ximgproc)가 필요해 `requirements-gpu.txt`가 `opencv-contrib-python-headless`를 설치한다. 일반 `opencv-python-headless`만 있으면 **모폴로지 평활로 자동 폴백**한다.
+- 정밀화 강도 조정(선택):
+
+```bash
+export SAM2REFINER_GUIDED_RADIUS=8     # 가이디드 필터 반경(클수록 더 부드럽게). 기본 8
+export SAM2REFINER_GUIDED_EPS=0.001    # 에지 보존 강도(작을수록 에지에 더 민감). 기본 1e-3
+```
 
 #### E. 확인 · 성능 측정
 
@@ -144,6 +158,8 @@ curl -s http://localhost:8000/api/segment/models | python3 -m json.tool | head
 
 python -m scripts.bench_segment <검사이미지.png> --model sam2 --max-regions 10 --runs 3
 #  → 영역 수 · 추론 시간(ms) · GPU 최대 메모리 출력
+#  --model sam2_refiner 로 정밀화 포함 속도/경계도 비교 가능
+
 ```
 
 #### 매번 실행 (설치 후 일상 구동)
