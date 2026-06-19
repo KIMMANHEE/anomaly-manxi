@@ -205,18 +205,44 @@ python -m scripts.bench_segment <검사이미지.png> --model sam2 --max-regions
 매번 두 터미널을 띄운다(env·venv는 셸마다 다시 설정해야 함):
 
 ```bash
-# 터미널 1 — 백엔드(SAM2). backend/ 에서 헬퍼 스크립트 한 줄로:
-cd backend && ./run_sam2.sh
-#   (또는 수동: source .venv-gpu/bin/activate && export SAM2_CHECKPOINT=... SAM2_MODEL_CFG=... && uvicorn app.main:app --reload --port 8000)
+# ── 터미널 1 — 백엔드 ──────────────────────────────────────────
+cd ~/repo/anomaly_manxi/anomaly-manxi
+git checkout main && git pull origin main        # 최신 코드 반영(선택)
 
-# SAM2Refiner(딥러닝)까지 검증하려면 run_sam2.sh 전에 SAMRefiner env를 export:
-#   export SAMREFINER_SAM_CHECKPOINT=/path/to/sam_vit_h_4b8939.pth
-#   export PYTHONPATH=/path/to/samrefiner:$PYTHONPATH     # 'from sam_refiner import sam_refiner' 가 되도록
-#   (미설정 시 sam2_refiner_dl 은 룰베이스 정밀화로 자동 폴백 — 서버는 정상 동작)
+cd backend
+BK=$PWD
 
-# 터미널 2 — 프런트엔드
-cd frontend && npm run dev          # http://localhost:5173
+# SAM2Refiner(딥러닝)까지 켜려면 run_sam2.sh 전에 SAMRefiner env를 export
+#   (SAM2 체크포인트 env는 run_sam2.sh가 자동 설정)
+export SAMREFINER_SAM_CHECKPOINT=$BK/samrefiner/sam_vit_h_4b8939.pth
+export SAMREFINER_MODEL_TYPE=vit_h
+export PYTHONPATH=$BK/samrefiner:$PYTHONPATH      # 'from sam_refiner import sam_refiner' 가 되도록
+export SAMREFINER_DEVICE=cpu                      # FastGeodis가 CPU 빌드면 필수(아니면 RuntimeError)
+#   ↑ 위 4줄을 생략하면 sam2_refiner_dl 은 룰베이스 정밀화로 자동 폴백(서버는 정상 동작)
+
+./run_sam2.sh                                     # .venv-gpu + 체크포인트 env + uvicorn(8000)
+#   콘솔에 'SAM2Refiner(딥러닝) 활성'이 찍히면 정상
+
+# ── 터미널 2 — 프런트엔드 ──────────────────────────────────────
+cd ~/repo/anomaly_manxi/anomaly-manxi/frontend && npm run dev   # http://localhost:5173
 ```
+
+> 새 터미널을 열면 `export`가 초기화되므로, 백엔드는 항상 **위 env export → `./run_sam2.sh`** 순서로 켠다.
+
+##### 구현된 3개 모델 순차 확인
+
+1. (선택) 가용성 확인 — `curl -s http://localhost:8000/api/segment/models | python3 -m json.tool`
+   에서 `sam2`/`sam2_refiner`/`sam2_refiner_dl` 모두 `"available": true`.
+2. `http://localhost:5173` 접속 → 검사 이미지를 좌측 뷰어에 드래그드롭.
+3. ROI 뷰어 상단 드롭다운을 순서대로 바꿔가며 분할(바꿀 때마다 자동 재분할):
+   - **① SAM2** — 기본 분할.
+   - **② SAM2Refiner (룰베이스)** — 룰베이스 경계 정밀화.
+   - **③ SAM2Refiner (딥러닝)** — 채팅에 `(SAMRefiner 딥러닝 정밀화 적용)`과 **룰베이스 대비 IoU 비교 블록**이
+     자동 표시(`평균 IoU: 0.98xx · 다른 픽셀: …`). 첫 분할은 SAM v1을 CPU로 돌려 수십 초 걸릴 수 있다(정상).
+   - 채팅으로도 가능: `"SAM2로 분할"`, `"리파이너로 분할"`, `"딥러닝 리파이너로 분할"`.
+   - ③에서 IoU 블록이 없거나 `(룰베이스로 폴백)`이 뜨면 → 백엔드 콘솔 로그로 사유 확인(보통 `SAMREFINER_DEVICE=cpu`
+     미설정 또는 새 셸이라 env 누락). 자세한 진단은 아래 [검증 절차](#검증-절차--세그멘테이션-모델-비교) 참고.
+
 
 #### 검증 절차 — 세그멘테이션 모델 비교
 
