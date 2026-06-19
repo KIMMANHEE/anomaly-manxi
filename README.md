@@ -197,9 +197,31 @@ python -m scripts.bench_segment <검사이미지.png> --model sam2 --max-regions
 cd backend && ./run_sam2.sh
 #   (또는 수동: source .venv-gpu/bin/activate && export SAM2_CHECKPOINT=... SAM2_MODEL_CFG=... && uvicorn app.main:app --reload --port 8000)
 
+# SAM2Refiner(딥러닝)까지 검증하려면 run_sam2.sh 전에 SAMRefiner env를 export:
+#   export SAMREFINER_SAM_CHECKPOINT=/path/to/sam_vit_h_4b8939.pth
+#   export PYTHONPATH=/path/to/samrefiner:$PYTHONPATH     # 'from sam_refiner import sam_refiner' 가 되도록
+#   (미설정 시 sam2_refiner_dl 은 룰베이스 정밀화로 자동 폴백 — 서버는 정상 동작)
+
 # 터미널 2 — 프런트엔드
 cd frontend && npm run dev          # http://localhost:5173
 ```
+
+#### 검증 절차 — 세그멘테이션 모델 비교
+
+브라우저에서 `http://localhost:5173` 접속 후:
+
+1. **백엔드 가용성 확인** — `curl -s http://localhost:8000/api/segment/models | python3 -m json.tool`
+   에서 `sam2`/`sam2_refiner`/`sam2_refiner_dl`의 `"available": true` 확인(딥러닝은 SAMRefiner 설치 시 true).
+2. **이미지 로드** — 검사 이미지(또는 폴더)를 좌측 뷰어에 드래그드롭하면 ROI 뷰어에 색상·번호 영역이 표시된다.
+3. **모델 전환·비교** — ROI 뷰어 상단 드롭다운에서 모델을 바꾸면 그 모델로 재분할된다. 같은 이미지로:
+   - **SAM2** → **SAM2Refiner (룰베이스)** → **SAM2Refiner (딥러닝)** 순으로 경계를 육안 비교.
+   - 채팅으로도 가능: `"SAM2로 분할"`, `"리파이너로 분할"`(룰베이스), `"딥러닝 리파이너로 분할"`(딥러닝), `"영역 8개로"`.
+4. **속도·메모리 측정** — `cd backend && python -m scripts.bench_segment <이미지.png> --model sam2_refiner_dl --runs 3`.
+   딥러닝은 SAM2+SAM v1 동시 적재라 가장 느리고 메모리가 크다(룰베이스는 추가 모델 없음).
+5. **폴백 확인** — SAMRefiner/체크포인트 없이 `sam2_refiner_dl`을 고르면 결과는 나오되 서버 로그에
+   `SAMRefiner 미설치 → 룰베이스 정밀화로 폴백` 경고가 찍힌다.
+
+> GPU 없이 UI/워크플로우만 보려면 위 [실행 방법](#실행-방법)의 mock 실행으로 충분하다(분할은 mock).
 
 #### 트러블슈팅
 
@@ -211,6 +233,8 @@ cd frontend && npm run dev          # http://localhost:5173
 | 초고해상도 이미지에서 `CUDA out of memory`(수십 GB 할당 시도) | 입력이 너무 큼. `SAM2_MAX_SIDE`를 낮춘다(예: `export SAM2_MAX_SIDE=1536`). 위 [초고해상도 이미지 다운스케일](#초고해상도-이미지--다운스케일sam2_max_side) 참고 |
 | 첫 분할에서 `CUDA out of memory` | large 대신 `sam2.1_hiera_base_plus.pt` + `SAM2_MODEL_CFG=...sam2.1_hiera_b+.yaml`, 또는 `SAM2_MAX_SIDE`를 낮춤 |
 | SAM2를 골랐는데 채팅에 "SAM2를 사용할 수 없어 … mock 분할로 대체" | (1) `.venv-gpu`가 아닌 mock용 `.venv`로 실행, 또는 (2) `SAM2_CHECKPOINT` 미설정/파일 없음. `./run_sam2.sh`로 실행하고 `/api/segment/models`에서 sam2 `available:true` 확인 |
+| `SAM2Refiner (딥러닝)`을 골랐는데 룰베이스처럼 보임 | SAMRefiner 미설치/체크포인트 없음 → 의도된 룰베이스 폴백. 서버 로그의 `룰베이스 정밀화로 폴백` 확인 후, `SAMREFINER_SAM_CHECKPOINT`와 `from sam_refiner import sam_refiner` import 경로(PYTHONPATH)를 점검 |
+| 딥러닝 정밀화 중 `CUDA out of memory` | SAM2+SAM v1 동시 적재. `export SAMREFINER_MODEL_TYPE=vit_l`(또는 `vit_b`)로 낮추거나 `SAM2_MAX_SIDE`를 줄임 |
 | sam2 설치 중 CUDA extension 빌드 경고 | 선택 기능이라 **무시 가능**(없어도 동작) |
 
 ## 사전 준비물 (Prerequisites)
