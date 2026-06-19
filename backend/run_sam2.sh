@@ -27,6 +27,19 @@ if [[ ! -f "$SAM2_CHECKPOINT" ]]; then
   echo "[run_sam2] (체크포인트 없이도 서버는 뜨지만 SAM2 는 mock 으로 fallback 됩니다.)" >&2
 fi
 
+# SAM2Refiner(딥러닝) 선택 의존성 — SAMREFINER_SAM_CHECKPOINT 가 설정돼 있으면 그대로 쓰고,
+# 없으면 'sam2_refiner_dl' 모델은 룰베이스 정밀화로 폴백한다(서버는 정상 동작).
+export SAMREFINER_MODEL_TYPE="${SAMREFINER_MODEL_TYPE:-vit_h}"
+if [[ -n "${SAMREFINER_SAM_CHECKPOINT:-}" ]]; then
+  if [[ -f "$SAMREFINER_SAM_CHECKPOINT" ]]; then
+    echo "[run_sam2] SAMREFINER_SAM_CHECKPOINT=$SAMREFINER_SAM_CHECKPOINT (type=$SAMREFINER_MODEL_TYPE) → SAM2Refiner(딥러닝) 활성"
+  else
+    echo "[run_sam2] SAMREFINER_SAM_CHECKPOINT 경로에 파일이 없습니다: $SAMREFINER_SAM_CHECKPOINT → 딥러닝 정밀화는 룰베이스로 폴백" >&2
+  fi
+else
+  echo "[run_sam2] (SAMREFINER_SAM_CHECKPOINT 미설정 → SAM2Refiner(딥러닝)은 룰베이스 정밀화로 폴백)"
+fi
+
 echo "[run_sam2] SAM2_CHECKPOINT=$SAM2_CHECKPOINT"
 echo "[run_sam2] SAM2_MODEL_CFG=$SAM2_MODEL_CFG"
 exec uvicorn app.main:app --reload --port 8000
