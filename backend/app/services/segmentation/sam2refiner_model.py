@@ -26,7 +26,7 @@ from app.services.segmentation.sam2_model import (
 
 class SAM2RefinerSegmentation(SegmentationModel):
     id = "sam2_refiner"
-    label = "SAM2Refiner"
+    label = "SAM2Refiner (룰베이스)"
     status = "implemented"
     features = (
         "SAM2로 분할한 뒤 각 마스크 경계를 원본 이미지 에지에 스냅(가이디드 필터·"

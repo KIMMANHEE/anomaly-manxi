@@ -1,4 +1,12 @@
-from app.services.segmentation import auto_segment, parse_segment_command
+from PIL import Image
+
+from app.services.segmentation import (
+    auto_segment,
+    parse_segment_command,
+    run_segmentation,
+)
+from app.services.segmentation.registry import get_model, known_model_ids
+from app.services.segmentation.samrefiner import samrefiner_available
 
 
 def test_auto_segment_returns_multiple_regions():
@@ -58,6 +66,39 @@ def test_parse_set_model():
 
     op2 = parse_segment_command("EdgeSAM 모델 사용")
     assert op2 is not None and op2.op == "set_model" and op2.model == "edge_sam"
+
+
+def test_parse_set_model_dl():
+    op = parse_segment_command("SAM2Refiner 딥러닝으로 분할해줘")
+    assert op is not None
+    assert op.op == "set_model"
+    assert op.model == "sam2_refiner_dl"
+    # '리파이너'만 있으면 룰베이스(sam2_refiner)
+    op2 = parse_segment_command("리파이너로 분할")
+    assert op2 is not None and op2.model == "sam2_refiner"
+
+
+def test_dl_model_registered():
+    ids = known_model_ids()
+    assert "sam2_refiner_dl" in ids
+    m = get_model("sam2_refiner_dl")
+    assert m.status == "implemented"
+    assert m.label == "SAM2Refiner (딥러닝)"
+
+
+def test_samrefiner_unavailable_in_dev():
+    # torch/segment_anything/sam_refiner/체크포인트 없는 개발 환경 → False, 크래시 없음
+    assert samrefiner_available() is False
+
+
+def test_dl_model_falls_back_to_mock_in_dev():
+    # dev에선 SAM2 미설치 → is_available()=False → run_segmentation이 mock fallback
+    assert get_model("sam2_refiner_dl").is_available() is False
+    img = Image.new("RGB", (200, 150), "white")
+    res = run_segmentation(img, "sam2_refiner_dl", max_regions=3)
+    assert res.fallback is True
+    assert res.model == "mock"
+    assert len(res.segments) == 3
 
 
 def test_parse_no_command():

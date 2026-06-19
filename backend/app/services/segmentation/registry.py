@@ -12,6 +12,7 @@ from app.services.segmentation.planned_models import (
     SAM3Segmentation,
 )
 from app.services.segmentation.sam2_model import SAM2Segmentation
+from app.services.segmentation.sam2refiner_dl_model import SAM2RefinerDLSegmentation
 from app.services.segmentation.sam2refiner_model import SAM2RefinerSegmentation
 
 # 드롭다운 노출 순서 = 등록 순서
@@ -20,6 +21,7 @@ _MODELS: dict[str, SegmentationModel] = {
     for m in (
         SAM2Segmentation(),
         SAM2RefinerSegmentation(),
+        SAM2RefinerDLSegmentation(),
         SAM3Segmentation(),
         EdgeSAMSegmentation(),
         MockSegmentation(),
