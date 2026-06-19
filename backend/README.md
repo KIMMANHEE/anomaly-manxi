@@ -53,4 +53,7 @@ app/
       commands.py      #   채팅 명령 → SegmentOp 파싱
 scripts/
   bench_segment.py     # 세그멘테이션 성능 벤치마크(GPU PC용)
+run_sam2.sh            # SAM2 백엔드 실행 헬퍼(.venv-gpu 활성화 + env + uvicorn)
 ```
+
+> SAM2 실제 사용(GPU) 설치·실행 절차는 루트 `README.md`의 "SAM2 실제 사용 (GPU PC)" 참고.
