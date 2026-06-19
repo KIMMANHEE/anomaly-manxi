@@ -19,3 +19,5 @@ frontend/dist/
 # Build / runtime artifacts
 *.log
 backend/app/static/
+backend/checkpoints/*.pt
+backend/checkpoints/*.pt
