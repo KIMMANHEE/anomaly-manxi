@@ -26,6 +26,33 @@ from app.services.segmentation.samrefiner import run_samrefiner, samrefiner_avai
 logger = logging.getLogger(__name__)
 
 
+def _compare_lanes(init, refined, infer_arr) -> str | None:
+    """딥러닝(refined) vs 룰베이스(같은 SAM2 마스크의 룰베이스 정밀화) 마스크 IoU 비교 문자열.
+
+    추론 해상도 기준의 마스크 단위 비교라, 사용자가 채팅에서 두 정밀화의 실제 차이를 수치로 본다.
+    (룰베이스를 한 번 더 계산하지만 OpenCV라 딥러닝 대비 비용은 무시할 수준.)
+    """
+    import numpy as np
+
+    rule = [refine_mask_edges(m, infer_arr) for m in init]
+    n = min(len(rule), len(refined))
+    if n == 0:
+        return None
+    lines = ["영역별 IoU(룰베이스 vs 딥러닝):"]
+    ious: list[float] = []
+    total_diff = 0
+    for i in range(n):
+        a = np.asarray(rule[i], dtype=bool)
+        b = np.asarray(refined[i], dtype=bool)
+        union = int(np.logical_or(a, b).sum())
+        iou = 1.0 if union == 0 else int(np.logical_and(a, b).sum()) / union
+        ious.append(iou)
+        total_diff += int(np.logical_xor(a, b).sum())
+        lines.append(f"  영역 {i + 1}: IoU={iou:.4f}")
+    lines.append(f"평균 IoU: {sum(ious) / len(ious):.4f} · 다른 픽셀: {total_diff:,}")
+    return "\n".join(lines)
+
+
 class SAM2RefinerDLSegmentation(SegmentationModel):
     id = "sam2_refiner_dl"
     label = "SAM2Refiner (딥러닝)"
@@ -41,16 +68,27 @@ class SAM2RefinerDLSegmentation(SegmentationModel):
     )
     requires = ("torch", "sam2", "segment_anything", "sam_refiner")
 
+    # 직전 segment() 실행에서 실제로 적용된 정밀화 레인(없으면 설정 기준 예측 사용).
+    _last_refinement: str | None = None
+    # 직전 segment()의 룰베이스 대비 IoU 비교 리포트(딥러닝 실제 적용 시에만).
+    _last_comparison: str | None = None
+
     def is_available(self) -> bool:
         # SAM2만 되면 선택 가능. 정밀화는 SAMRefiner 있으면 딥러닝, 없으면 룰베이스로 self-degrade.
         return sam2_available()
 
     def refinement_note(self) -> str:
-        # 설정(의존성+체크포인트) 기준으로 실제 적용될 정밀화 레인을 알려준다.
-        # (런타임 추론 실패로 인한 폴백은 드물며 그 경우는 서버 로그로 표면화된다.)
+        # segment() 직후라면 그때 '실제로' 적용된 레인을 반환(런타임 폴백까지 정확히 표면화).
+        # 아직 실행 전이면 설정(의존성+체크포인트) 기준 예측을 반환한다.
+        if self._last_refinement:
+            return self._last_refinement
         if samrefiner_available():
             return "SAMRefiner 딥러닝 정밀화 적용"
         return "SAMRefiner 미설치 → 룰베이스 정밀화로 폴백"
+
+    def comparison_report(self) -> str | None:
+        # 딥러닝이 실제로 적용됐을 때만 룰베이스 대비 IoU 비교를 채팅에 함께 보여준다.
+        return self._last_comparison
 
     def segment(self, image: Image.Image, max_regions: int) -> list[SegmentRegion]:
         import numpy as np
@@ -58,15 +96,20 @@ class SAM2RefinerDLSegmentation(SegmentationModel):
         masks, infer_arr, inv, orig_w, orig_h = generate_sam2_masks(image, max_regions)
         init = [np.asarray(m["segmentation"], dtype=bool) for m in masks]
 
+        self._last_comparison = None
         if samrefiner_available():
             try:
                 refined = run_samrefiner(infer_arr, init)
+                self._last_refinement = "SAMRefiner 딥러닝 정밀화 적용"
+                self._last_comparison = _compare_lanes(init, refined, infer_arr)
             except Exception:  # 딥러닝 정밀화 실패 → 룰베이스 폴백(원인은 로그)
                 logger.exception("SAMRefiner 정밀화 실패 → 룰베이스 폴백")
                 refined = [refine_mask_edges(m, infer_arr) for m in init]
+                self._last_refinement = "SAMRefiner 런타임 오류 → 룰베이스 정밀화로 폴백(서버 로그 참조)"
         else:
             logger.warning("SAMRefiner 미설치 → 룰베이스 정밀화로 폴백(sam2_refiner_dl)")
             refined = [refine_mask_edges(m, infer_arr) for m in init]
+            self._last_refinement = "SAMRefiner 미설치 → 룰베이스 정밀화로 폴백"
 
         segments: list[SegmentRegion] = []
         for i, mask in enumerate(refined):

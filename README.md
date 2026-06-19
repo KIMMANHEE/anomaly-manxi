@@ -158,20 +158,32 @@ SAM v1/HQ-SAM 가이드 + 측지선 거리 맵, training-free)로 정밀화한�
 ICCV'25)는 **소스 비공개**라 동일 목적의 SAMRefiner를 substitute로 쓴다(추후 공개 시 교체).
 **설치 안 하면 자동으로 룰베이스 정밀화로 폴백**하므로 선택 사항이다.
 
+> **pip 주의**: `.venv-gpu`를 `uv venv`로 만들었다면 venv 안에 pip이 없어 `pip`이 시스템(3.14)으로
+> 새어 `externally-managed-environment` 에러가 난다. 아래 설치는 **`uv pip install`** 로 한다.
+
 ```bash
+# backend/ 에서 (BK=현재 backend 절대경로로 고정해두면 경로 꼬임 방지)
+BK=$PWD
+
 # 1) SAMRefiner + SAM v1 백본 설치(SAM2 venv 안에서)
 git clone https://github.com/linyq2117/samrefiner.git
-cd samrefiner && pip install -e segment-anything && cd ..
-pip install FastGeodis --no-build-isolation --no-cache-dir scipy
-#   'from sam_refiner import sam_refiner' 가 되도록 PYTHONPATH=...:/path/to/samrefiner
-#   (HQ-SAM 쓰면: pip install timm==0.6.13, SAMREFINER_USE_HQ=1)
+uv pip install -e samrefiner/segment-anything
+uv pip install FastGeodis --no-build-isolation --no-cache-dir scipy matplotlib
+#   sam_refiner의 utils.py가 matplotlib을 import하므로 함께 설치(누락 시 런타임 폴백)
+#   'from sam_refiner import sam_refiner' 가 되도록 PYTHONPATH=$BK/samrefiner
+#   (HQ-SAM 쓰면: uv pip install timm==0.6.13, SAMREFINER_USE_HQ=1)
 
 # 2) SAM v1 체크포인트(~2.5GB)
-wget https://dl.fbaipublicfiles.com/segment_anything/sam_vit_h_4b8939.pth
-export SAMREFINER_SAM_CHECKPOINT=$PWD/sam_vit_h_4b8939.pth
+wget -P samrefiner https://dl.fbaipublicfiles.com/segment_anything/sam_vit_h_4b8939.pth
+export SAMREFINER_SAM_CHECKPOINT=$BK/samrefiner/sam_vit_h_4b8939.pth
 export SAMREFINER_MODEL_TYPE=vit_h   # 메모리 부족 시 vit_l / vit_b
+export PYTHONPATH=$BK/samrefiner:$PYTHONPATH
 ```
 
+- **FastGeodis CUDA**: `uv pip install FastGeodis`가 빌드 시 nvcc(CUDA 툴킷)를 못 찾으면 **CPU 전용**으로
+  빌드돼, 추론 때 `RuntimeError: Not compiled with CUDA support`가 난다. 가장 빠른 해결은 **`export
+  SAMREFINER_DEVICE=cpu`**(정밀화만 CPU, 한 장 검증엔 충분). GPU 가속이 필요하면 nvcc 설치 후
+  `uv pip install FastGeodis --no-build-isolation --no-cache-dir --force-reinstall`로 재빌드한다.
 - **메모리 주의**: SAM2(Hiera-L)와 SAM v1(ViT-H)을 동시에 적재하므로 24GB GPU에서도 여유가 빡빡할 수
   있다. OOM 시 `SAMREFINER_MODEL_TYPE`를 낮추거나 `SAM2_MAX_SIDE`를 줄인다.
 - 정밀화 강도 조정(선택): `SAMREFINER_ITERS`(5), `SAMREFINER_STRENGTH`(30), `SAMREFINER_GAMMA`(4.0).
@@ -218,7 +230,17 @@ cd frontend && npm run dev          # http://localhost:5173
    - 채팅으로도 가능: `"SAM2로 분할"`, `"리파이너로 분할"`(룰베이스), `"딥러닝 리파이너로 분할"`(딥러닝), `"영역 8개로"`.
    - 딥러닝 모델은 응답 note에 적용된 정밀화 레인이 표시된다 — `(SAMRefiner 딥러닝 정밀화 적용)`이면
      실작동, `(SAMRefiner 미설치 → 룰베이스 정밀화로 폴백)`이면 폴백이다(로그를 보지 않아도 화면에서 확인).
-4. **딥러닝 실작동 검증(육안으로 룰베이스와 비슷할 때)** —
+   - 딥러닝이 실제 적용되면 **채팅에 룰베이스 대비 IoU 비교가 자동으로 함께 표시**된다(육안 비교 불필요):
+     ```
+     SAM2Refiner (딥러닝) 모델로 4개 영역을 분할했습니다. (SAMRefiner 딥러닝 정밀화 적용)
+
+     영역별 IoU(룰베이스 vs 딥러닝):
+       영역 1: IoU=0.9902
+       ...
+     평균 IoU: 0.9855 · 다른 픽셀: 8,436
+     ```
+     `IoU<1.0`·`다른 픽셀>0`이면 딥러닝이 룰베이스와 다른 결과를 낸다는 증거다(폴백 시엔 이 블록이 없다).
+4. **(CLI 대안) 딥러닝 실작동 검증** —
    `cd backend && python -m scripts.compare_refiners <이미지.png>` 로 룰베이스 vs 딥러닝 마스크를 수치 비교한다.
    폴백 시 둘은 같은 정밀화를 쓰므로 **IoU=1.000·diff=0(동일) ⇒ 딥러닝 미작동**, 조금이라도 다르면 ⇒ 실작동이다.
 5. **속도·메모리 측정** — `python -m scripts.bench_segment <이미지.png> --model sam2_refiner_dl --runs 3`.
@@ -238,7 +260,10 @@ cd frontend && npm run dev          # http://localhost:5173
 | 초고해상도 이미지에서 `CUDA out of memory`(수십 GB 할당 시도) | 입력이 너무 큼. `SAM2_MAX_SIDE`를 낮춘다(예: `export SAM2_MAX_SIDE=1536`). 위 [초고해상도 이미지 다운스케일](#초고해상도-이미지--다운스케일sam2_max_side) 참고 |
 | 첫 분할에서 `CUDA out of memory` | large 대신 `sam2.1_hiera_base_plus.pt` + `SAM2_MODEL_CFG=...sam2.1_hiera_b+.yaml`, 또는 `SAM2_MAX_SIDE`를 낮춤 |
 | SAM2를 골랐는데 채팅에 "SAM2를 사용할 수 없어 … mock 분할로 대체" | (1) `.venv-gpu`가 아닌 mock용 `.venv`로 실행, 또는 (2) `SAM2_CHECKPOINT` 미설정/파일 없음. `./run_sam2.sh`로 실행하고 `/api/segment/models`에서 sam2 `available:true` 확인 |
-| `SAM2Refiner (딥러닝)`을 골랐는데 룰베이스처럼 보임 | SAMRefiner 미설치/체크포인트 없음 → 의도된 룰베이스 폴백. 서버 로그의 `룰베이스 정밀화로 폴백` 확인 후, `SAMREFINER_SAM_CHECKPOINT`와 `from sam_refiner import sam_refiner` import 경로(PYTHONPATH)를 점검 |
+| `SAM2Refiner (딥러닝)`을 골랐는데 룰베이스처럼 보임 | SAMRefiner 미설치/체크포인트 없음 → 의도된 룰베이스 폴백. 서버 로그의 `룰베이스 정밀화로 폴백` 확인 후, `SAMREFINER_SAM_CHECKPOINT`와 `from sam_refiner import sam_refiner` import 경로(PYTHONPATH)를 점검. `compare_refiners`로 `IoU<1.0`이면 실작동 |
+| 딥러닝 정밀화에서 `ModuleNotFoundError: No module named 'matplotlib'`(또는 다른 모듈) | SAMRefiner가 의존성을 명시하지 않아 누락된 것. `uv pip install matplotlib`(필요 모듈명) 후 재시도 |
+| 딥러닝 정밀화에서 `RuntimeError: Not compiled with CUDA support`(FastGeodis) | FastGeodis가 nvcc 부재로 **CPU 전용** 빌드됨. 빠른 해결 `export SAMREFINER_DEVICE=cpu`(정밀화만 CPU). GPU 가속은 nvcc 설치 후 `uv pip install FastGeodis --no-build-isolation --no-cache-dir --force-reinstall`로 재빌드 |
+| 딥러닝 note가 `(딥러닝 정밀화 적용)`인데 결과가 룰베이스와 같음 | 런타임 폴백이 직전엔 설정 기준 예측으로 표시됐을 수 있음 → 현재는 실행 후 `(런타임 오류 → 룰베이스로 폴백)`으로 정정 표시. 서버 로그 `SAMRefiner 정밀화 실패`의 스택트레이스로 원인(예: 위 FastGeodis) 확인 |
 | 딥러닝 정밀화 중 `CUDA out of memory` | SAM2+SAM v1 동시 적재. `export SAMREFINER_MODEL_TYPE=vit_l`(또는 `vit_b`)로 낮추거나 `SAM2_MAX_SIDE`를 줄임 |
 | sam2 설치 중 CUDA extension 빌드 경고 | 선택 기능이라 **무시 가능**(없어도 동작) |
 

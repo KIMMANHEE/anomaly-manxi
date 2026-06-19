@@ -109,6 +109,43 @@ def test_dl_refinement_note_reports_fallback_in_dev():
     assert "폴백" in note
 
 
+def test_dl_refinement_note_prefers_last_run_outcome():
+    # segment() 실행 후엔 '실제로' 적용된 레인을 반영해야 한다(런타임 폴백까지 표면화).
+    from app.services.segmentation.sam2refiner_dl_model import SAM2RefinerDLSegmentation
+
+    m = SAM2RefinerDLSegmentation()
+    m._last_refinement = "SAMRefiner 런타임 오류 → 룰베이스 정밀화로 폴백(서버 로그 참조)"
+    assert "런타임 오류" in m.refinement_note()
+    # 실행 전(상태 없음)이면 설정 기준 예측(dev=미설치)으로 폴백
+    m._last_refinement = None
+    assert "폴백" in m.refinement_note()
+
+
+def test_compare_lanes_formats_iou_report():
+    import numpy as np
+
+    from app.services.segmentation.sam2refiner_dl_model import _compare_lanes
+
+    infer = np.zeros((10, 10, 3), dtype=np.uint8)
+    init = [np.zeros((10, 10), dtype=bool)]
+    init[0][2:8, 2:8] = True
+    # 딥러닝 결과가 살짝 다른 마스크 → IoU<1, 다른 픽셀>0
+    refined = [init[0].copy()]
+    refined[0][2:8, 8] = True
+    report = _compare_lanes(init, refined, infer)
+    assert report is not None
+    assert "영역별 IoU(룰베이스 vs 딥러닝):" in report
+    assert "평균 IoU:" in report and "다른 픽셀:" in report
+
+
+def test_dl_comparison_report_none_before_run():
+    # 분할 실행 전/폴백 시엔 비교 리포트가 없어야 한다(오해 소지 방지).
+    from app.services.segmentation.sam2refiner_dl_model import SAM2RefinerDLSegmentation
+
+    assert SAM2RefinerDLSegmentation().comparison_report() is None
+    assert get_model("sam2_refiner").comparison_report() is None
+
+
 def test_non_dl_models_have_no_refinement_note():
     # 정밀화 레인 분기가 없는 모델은 기본 None.
     assert get_model("sam2_refiner").refinement_note() is None
@@ -132,6 +169,9 @@ def test_run_segmentation_appends_refinement_note(monkeypatch):
 
         def refinement_note(self):
             return "테스트 정밀화"
+
+        def comparison_report(self):
+            return None
 
     monkeypatch.setattr(seg, "get_model", lambda _id: _FakeModel())
     res = run_segmentation(Image.new("RGB", (200, 150), "white"), "fake", 2)

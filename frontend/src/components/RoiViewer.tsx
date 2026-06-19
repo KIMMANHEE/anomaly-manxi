@@ -74,7 +74,7 @@ export default function RoiViewer() {
       pushMessage({
         role: "assistant",
         content:
-          `${res.note} 각 영역(색상/번호)을 클릭해 이름을 정하고 ROI/Background를 지정하세요. ` +
+          `${res.note}\n\n각 영역(색상/번호)을 클릭해 이름을 정하고 ROI/Background를 지정하세요. ` +
           "채팅으로 '1번을 tab으로 변경', '3번은 background야', '영역 6개로', 'SAM2로 분할'처럼 지시할 수도 있습니다.",
       });
     } catch (err) {
