@@ -55,26 +55,105 @@ ROI 뷰어 상단 드롭다운에서 모델을, 옆 입력란에서 **분할 영
 > 자동으로 **mock 분할로 fallback** 한다(개발 환경에서 워크플로우 확인용). 새 모델은
 > `backend/app/services/segmentation/`에 클래스를 추가하고 `registry.py`에 등록하면 된다.
 
-### SAM2 실제 사용(GPU)
+### SAM2 실제 사용 (GPU PC) — 검증된 설치 절차
 
-RTX 3090 등 CUDA GPU가 있는 PC에서 실제 SAM2 추론을 켜려면:
+RTX 3090 등 CUDA GPU가 있는 PC에서 실제 SAM2 추론을 켜는 전체 절차. (RTX 3090 24GB · Ubuntu 25.10에서 검증)
+
+> **⚠️ 사전 체크 — Python 버전:** PyTorch는 **Python 3.11~3.13** 휠만 제공한다(현재 **3.14 미지원**).
+> OS 기본 Python이 3.14(예: Ubuntu 25.10)이면 `apt`엔 3.12가 없으므로 아래처럼 **`uv`로 3.12 전용 venv**를 만든다.
+> 시스템 Python이 이미 3.11~3.13이면 `python3 -m venv .venv-gpu` + 일반 `pip`로 진행해도 된다(이 경우 아래 `uv pip` → `pip`로 치환).
+
+#### A. 백엔드 가상환경 (Python 3.12, `uv` 사용)
 
 ```bash
+sudo apt install -y curl wget git
+# uv 설치(sudo 불필요)
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+
 cd backend
-source .venv/bin/activate
-# 1) CUDA 버전에 맞는 torch (https://pytorch.org)
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
-# 2) SAM2 + 보조 의존성
-pip install "git+https://github.com/facebookresearch/sam2.git"
-pip install -r requirements-gpu.txt
-# 3) 체크포인트 다운로드 후 경로 지정
-export SAM2_CHECKPOINT=/path/to/sam2.1_hiera_large.pt
-export SAM2_MODEL_CFG=configs/sam2.1/sam2.1_hiera_l.yaml   # 기본값
+uv python install 3.12                 # 3.12 독립 빌드 다운로드
+uv venv --python 3.12 .venv-gpu        # 3.12 전용 venv 생성
+source .venv-gpu/bin/activate          # 프롬프트에 (.venv-gpu)
+python --version                       # → Python 3.12.x 확인
+
+# ⚠️ uv venv 에는 pip이 없다 → 일반 'pip install'은 시스템으로 새서 실패한다.
+#    반드시 'uv pip install' 을 쓴다.
+uv pip install -r requirements.txt
+```
+
+#### B. PyTorch · SAM2 설치
+
+```bash
+# nvidia-smi 의 CUDA 버전에 맞춰 cu124 / cu121 선택
+uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+python -c "import torch; print(torch.__version__, torch.cuda.is_available())"   # → ... True
+
+uv pip install "git+https://github.com/facebookresearch/sam2.git"   # CUDA extension 빌드 경고는 무시 가능
+uv pip install -r requirements-gpu.txt
+python -c "import sam2; print('sam2 ok')"
+```
+
+#### C. 체크포인트 다운로드 (24GB면 large 권장)
+
+```bash
+mkdir -p checkpoints
+wget -P checkpoints https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_large.pt
+```
+
+체크포인트 ↔ config는 **짝**을 맞춘다:
+
+| 체크포인트 | `SAM2_MODEL_CFG` |
+|---|---|
+| `sam2.1_hiera_large.pt` | `configs/sam2.1/sam2.1_hiera_l.yaml` (기본값) |
+| `sam2.1_hiera_base_plus.pt` | `configs/sam2.1/sam2.1_hiera_b+.yaml` |
+| `sam2.1_hiera_small.pt` | `configs/sam2.1/sam2.1_hiera_s.yaml` |
+| `sam2.1_hiera_tiny.pt` | `configs/sam2.1/sam2.1_hiera_t.yaml` |
+
+#### D. 환경변수 + 백엔드 실행
+
+> mock 백엔드(다른 venv)가 떠 있으면 먼저 `Ctrl+C`로 종료(포트 8000). 아래는 `.venv-gpu` 활성화된 터미널에서.
+
+```bash
+export SAM2_CHECKPOINT=$(pwd)/checkpoints/sam2.1_hiera_large.pt
+export SAM2_MODEL_CFG=configs/sam2.1/sam2.1_hiera_l.yaml
 uvicorn app.main:app --reload --port 8000
 ```
 
-설치되면 `GET /api/segment/models`에서 SAM2의 `available`이 `true`가 되고, 드롭다운에서 선택 시 실제 추론이 동작한다.
-성능 측정: `python -m scripts.bench_segment <이미지> --model sam2 --max-regions 10`.
+> `export`는 **현재 셸 세션에만** 적용된다. 새 터미널을 열면 다시 export 해야 한다(아래 헬퍼 스크립트/“매번 실행” 참고).
+
+#### E. 확인 · 성능 측정
+
+```bash
+curl -s http://localhost:8000/api/segment/models | python3 -m json.tool | head
+#  → SAM2 항목의 "available": true 이면 성공. UI 드롭다운에서 SAM2 "(미설치)"가 사라진다.
+
+python -m scripts.bench_segment <검사이미지.png> --model sam2 --max-regions 10 --runs 3
+#  → 영역 수 · 추론 시간(ms) · GPU 최대 메모리 출력
+```
+
+#### 매번 실행 (설치 후 일상 구동)
+
+매번 두 터미널을 띄운다(env·venv는 셸마다 다시 설정해야 함):
+
+```bash
+# 터미널 1 — 백엔드(SAM2). backend/ 에서 헬퍼 스크립트 한 줄로:
+cd backend && ./run_sam2.sh
+#   (또는 수동: source .venv-gpu/bin/activate && export SAM2_CHECKPOINT=... SAM2_MODEL_CFG=... && uvicorn app.main:app --reload --port 8000)
+
+# 터미널 2 — 프런트엔드
+cd frontend && npm run dev          # http://localhost:5173
+```
+
+#### 트러블슈팅
+
+| 증상 | 원인 / 해결 |
+|---|---|
+| `error: externally-managed-environment` (pip install 시) | `uv venv`엔 pip이 없어 **시스템 pip(3.14)** 으로 샌 것. `pip` 대신 **`uv pip install`** 사용 |
+| torch 설치 `no matching distribution` | Python이 3.14 → torch 휠 없음. 위 **A**의 `uv`로 **3.12 venv** 생성 |
+| `torch.cuda.is_available()` → `False` | 드라이버/CUDA 불일치 → `nvidia-smi`의 CUDA 버전에 맞는 `cuXXX` 인덱스로 torch 재설치 |
+| 첫 분할에서 `CUDA out of memory` | large 대신 `sam2.1_hiera_base_plus.pt` + `SAM2_MODEL_CFG=...sam2.1_hiera_b+.yaml` |
+| sam2 설치 중 CUDA extension 빌드 경고 | 선택 기능이라 **무시 가능**(없어도 동작) |
 
 ## 사전 준비물 (Prerequisites)
 
