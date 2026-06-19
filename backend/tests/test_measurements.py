@@ -2,7 +2,22 @@ import math
 
 import numpy as np
 
-from app.services.measurements import measure_mask, perimeter_of_mask
+from app.services.measurements import mask_to_polygon, measure_mask, perimeter_of_mask
+
+
+def test_mask_to_polygon_square():
+    m = np.zeros((60, 60), dtype=bool)
+    m[20:40, 30:50] = True  # bbox: x(col) 30..49, y(row) 20..39
+    poly = mask_to_polygon(m)
+    assert len(poly) >= 3
+    xs = [p["x"] for p in poly]
+    ys = [p["y"] for p in poly]
+    assert min(xs) >= 30 and max(xs) <= 49
+    assert min(ys) >= 20 and max(ys) <= 39
+
+
+def test_mask_to_polygon_empty():
+    assert mask_to_polygon(np.zeros((10, 10), dtype=bool)) == []
 
 
 def test_empty_mask():

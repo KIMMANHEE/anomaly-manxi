@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import logging
+
 from PIL import Image
 
 from app.schemas import SegmentModelInfo, SegmentRegion, SegmentResponse
@@ -15,6 +17,8 @@ from app.services.segmentation.registry import (
     get_model,
     list_model_infos,
 )
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "parse_segment_command",
@@ -31,9 +35,25 @@ def run_segmentation(
 ) -> SegmentResponse:
     """선택 모델로 분할. unavailable이면 mock fallback."""
     model = get_model(model_id)
-    requested = model_id or DEFAULT_MODEL
     if model.is_available():
-        segments = model.segment(image, max_regions)
+        try:
+            segments = model.segment(image, max_regions)
+        except Exception as exc:  # 추론 실패 → mock fallback + 원인 표면화
+            logger.exception("%s 분할 실패", model.id)
+            return _mock_fallback(
+                image, max_regions, model.label, f"SAM2 오류: {exc}"
+            )
+        if not segments:
+            return SegmentResponse(
+                segments=[],
+                note=(
+                    f"{model.label} 모델이 영역을 찾지 못했습니다. "
+                    "'영역 수'를 늘리거나 다른 이미지를 시도하세요."
+                ),
+                model=model.id,
+                model_label=model.label,
+                fallback=False,
+            )
         return SegmentResponse(
             segments=segments,
             note=f"{model.label} 모델로 {len(segments)}개 영역을 분할했습니다.",
@@ -41,19 +61,25 @@ def run_segmentation(
             model_label=model.label,
             fallback=False,
         )
-    # fallback → mock
-    mock = MockSegmentation()
-    segments = mock.segment(image, max_regions)
+    # unavailable → mock
     reason = (
         "구현 예정 모델입니다."
         if model.status == "planned"
         else "필요한 라이브러리/체크포인트가 설치되지 않았습니다."
     )
+    return _mock_fallback(image, max_regions, model.label, reason)
+
+
+def _mock_fallback(
+    image: Image.Image, max_regions: int, label: str, reason: str
+) -> SegmentResponse:
+    mock = MockSegmentation()
+    segments = mock.segment(image, max_regions)
     return SegmentResponse(
         segments=segments,
         note=(
-            f"'{model.label}'을(를) 사용할 수 없어({reason}) mock 분할로 대체했습니다. "
-            "실제 추론은 모델 설치 후 가능합니다."
+            f"'{label}'을(를) 사용할 수 없어({reason}) mock 분할로 대체했습니다. "
+            "실제 추론은 모델 설치/문제 해결 후 가능합니다."
         ),
         model="mock",
         model_label=mock.label,

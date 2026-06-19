@@ -77,6 +77,13 @@ export default function RoiViewer() {
           `${res.note} 각 영역(색상/번호)을 클릭해 이름을 정하고 ROI/Background를 지정하세요. ` +
           "채팅으로 '1번을 tab으로 변경', '3번은 background야', '영역 6개로', 'SAM2로 분할'처럼 지시할 수도 있습니다.",
       });
+    } catch (err) {
+      // 실패를 조용히 삼키지 않고 사용자/콘솔에 드러낸다
+      console.error("segment 실패", err);
+      pushMessage({
+        role: "assistant",
+        content: `분할에 실패했습니다: ${(err as Error).message}. 백엔드 콘솔 로그를 확인하세요.`,
+      });
     } finally {
       setBusy(false);
     }

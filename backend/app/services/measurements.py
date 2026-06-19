@@ -34,14 +34,9 @@ def perimeter_of_mask(mask: np.ndarray) -> tuple[float, np.ndarray]:
     return float(coords.shape[0]), coords
 
 
-def mask_to_polygon(mask: np.ndarray, max_points: int = 80) -> list[dict]:
-    """boolean 마스크의 외곽 경계를 무게중심 각도순으로 정렬한 폴리곤으로 반환.
-
-    SAM2 등 세그멘테이션 마스크 → ROI 폴리곤(`SegmentRegion.points`) 변환에 쓴다.
-    반환: [{"x": int, "y": int}, …] (x=col, y=row). 경계가 없으면 [].
-    """
-    m = mask.astype(bool)
-    _, boundary = perimeter_of_mask(m)
+def _polygon_angle_sort(mask: np.ndarray, max_points: int) -> list[dict]:
+    """numpy fallback: 경계점을 무게중심 각도순으로 정렬(볼록 마스크에 적합)."""
+    _, boundary = perimeter_of_mask(mask)
     if boundary.shape[0] == 0:
         return []
     cy = boundary[:, 0].mean()
@@ -51,6 +46,42 @@ def mask_to_polygon(mask: np.ndarray, max_points: int = 80) -> list[dict]:
     step = max(1, ordered.shape[0] // max_points)
     sampled = ordered[::step][:max_points]
     return [{"x": int(c), "y": int(r)} for r, c in sampled]
+
+
+def mask_to_polygon(mask: np.ndarray, max_points: int = 80) -> list[dict]:
+    """boolean 마스크의 외곽 윤곽을 순서가 보장된 폴리곤으로 반환.
+
+    SAM2 등 세그멘테이션 마스크 → ROI 폴리곤(`SegmentRegion.points`) 변환에 쓴다.
+    cv2가 있으면 `findContours`로 가장 큰 외곽선을 뽑아 `approxPolyDP`로 단순화(오목 형상도
+    올바른 순서). cv2가 없거나 윤곽이 없으면 무게중심 각도정렬로 폴백한다.
+    반환: [{"x": int, "y": int}, …] (x=col, y=row). 경계가 없으면 [].
+    """
+    m = np.ascontiguousarray(mask.astype(np.uint8))
+    if m.sum() == 0:
+        return []
+
+    try:
+        import cv2
+
+        contours, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        if not contours:
+            return _polygon_angle_sort(m.astype(bool), max_points)
+        # 가장 큰 외곽선 선택
+        c = max(contours, key=cv2.contourArea)
+        peri = cv2.arcLength(c, True)
+        # 둘레의 0.5% 정도로 단순화(너무 적은 점 방지)
+        approx = cv2.approxPolyDP(c, max(1.0, 0.005 * peri), True)
+        pts = approx.reshape(-1, 2)  # (N, 2) -> (x=col, y=row)
+        if pts.shape[0] < 3:
+            pts = c.reshape(-1, 2)
+        # 점이 너무 많으면 균등 다운샘플
+        if pts.shape[0] > max_points:
+            step = pts.shape[0] // max_points
+            pts = pts[::step][:max_points]
+        return [{"x": int(x), "y": int(y)} for x, y in pts]
+    except Exception:
+        # cv2 미설치/오류 → numpy 각도정렬 폴백
+        return _polygon_angle_sort(m.astype(bool), max_points)
 
 
 def measure_mask(mask: np.ndarray, max_positions: int = 200) -> dict:
