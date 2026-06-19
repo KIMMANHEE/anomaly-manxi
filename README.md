@@ -122,6 +122,20 @@ uvicorn app.main:app --reload --port 8000
 
 > `export`는 **현재 셸 세션에만** 적용된다. 새 터미널을 열면 다시 export 해야 한다(아래 헬퍼 스크립트/“매번 실행” 참고).
 
+##### 초고해상도 이미지 — 다운스케일(`SAM2_MAX_SIDE`)
+
+SAM2 자동 분할은 입력 해상도 그대로 처리하면 메모리가 급증한다. 예를 들어 **15552×2862**
+이미지는 24GB GPU에서도 `CUDA out of memory`(≈31GB 할당 시도)가 나서 mock으로 fallback 됐다.
+이를 막기 위해 **추론 전 긴 변을 `SAM2_MAX_SIDE`(기본 2048px)로 다운스케일**하고,
+분할된 폴리곤 좌표는 **원본 픽셀 좌표로 자동 복원**한다(프런트 좌표계·ROI 계산 그대로 유지).
+
+```bash
+export SAM2_MAX_SIDE=2048   # 기본값. 메모리 부족 시 1536/1024로 낮추고, 경계 품질이 필요하면 3072로 올린다(0이면 리사이즈 안 함)
+```
+
+- 다운스케일 후에도 OOM이면 캐시를 비우고 **절반 크기로 1회 자동 재시도**한다.
+- 트레이드오프: 리사이즈로 미세 에지가 다소 뭉개질 수 있다(정밀 경계는 SAM2Refiner로 보완 예정).
+
 #### E. 확인 · 성능 측정
 
 ```bash
@@ -152,7 +166,9 @@ cd frontend && npm run dev          # http://localhost:5173
 | `error: externally-managed-environment` (pip install 시) | `uv venv`엔 pip이 없어 **시스템 pip(3.14)** 으로 샌 것. `pip` 대신 **`uv pip install`** 사용 |
 | torch 설치 `no matching distribution` | Python이 3.14 → torch 휠 없음. 위 **A**의 `uv`로 **3.12 venv** 생성 |
 | `torch.cuda.is_available()` → `False` | 드라이버/CUDA 불일치 → `nvidia-smi`의 CUDA 버전에 맞는 `cuXXX` 인덱스로 torch 재설치 |
-| 첫 분할에서 `CUDA out of memory` | large 대신 `sam2.1_hiera_base_plus.pt` + `SAM2_MODEL_CFG=...sam2.1_hiera_b+.yaml` |
+| 초고해상도 이미지에서 `CUDA out of memory`(수십 GB 할당 시도) | 입력이 너무 큼. `SAM2_MAX_SIDE`를 낮춘다(예: `export SAM2_MAX_SIDE=1536`). 위 [초고해상도 이미지 다운스케일](#초고해상도-이미지--다운스케일sam2_max_side) 참고 |
+| 첫 분할에서 `CUDA out of memory` | large 대신 `sam2.1_hiera_base_plus.pt` + `SAM2_MODEL_CFG=...sam2.1_hiera_b+.yaml`, 또는 `SAM2_MAX_SIDE`를 낮춤 |
+| SAM2를 골랐는데 채팅에 "SAM2를 사용할 수 없어 … mock 분할로 대체" | (1) `.venv-gpu`가 아닌 mock용 `.venv`로 실행, 또는 (2) `SAM2_CHECKPOINT` 미설정/파일 없음. `./run_sam2.sh`로 실행하고 `/api/segment/models`에서 sam2 `available:true` 확인 |
 | sam2 설치 중 CUDA extension 빌드 경고 | 선택 기능이라 **무시 가능**(없어도 동작) |
 
 ## 사전 준비물 (Prerequisites)
@@ -178,6 +194,12 @@ cd frontend && npm run dev          # http://localhost:5173
   ```
 
 ## 실행 방법
+
+> **⚠️ 이 절은 SAM2 없이 동작하는 기본(mock) 실행입니다.**
+> 아래처럼 새 `.venv` + 일반 `uvicorn`으로 띄우면 torch/sam2와 환경변수가 없어
+> `/api/segment`가 **항상 mock 분할로 동작**합니다(실제 SAM2 추론 아님).
+> **실제 SAM2를 켜려면** 위 [SAM2 실제 사용 (GPU PC)](#sam2-실제-사용-gpu-pc--검증된-설치-절차) 절을 따르고,
+> 백엔드는 `cd backend && ./run_sam2.sh` 로 실행하세요(=`.venv-gpu` 활성화 + 체크포인트 환경변수 + uvicorn).
 
 > 아래 경로는 **레포 루트**(`anomaly-manxi/`) 기준입니다. `backend`와 `frontend`는
 > 서로 **형제 폴더**이므로, 한쪽 폴더 안에서 다른 쪽으로 바로 `cd` 하면 실패합니다.
