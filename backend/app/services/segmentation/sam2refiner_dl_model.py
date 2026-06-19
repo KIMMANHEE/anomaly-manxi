@@ -45,6 +45,13 @@ class SAM2RefinerDLSegmentation(SegmentationModel):
         # SAM2만 되면 선택 가능. 정밀화는 SAMRefiner 있으면 딥러닝, 없으면 룰베이스로 self-degrade.
         return sam2_available()
 
+    def refinement_note(self) -> str:
+        # 설정(의존성+체크포인트) 기준으로 실제 적용될 정밀화 레인을 알려준다.
+        # (런타임 추론 실패로 인한 폴백은 드물며 그 경우는 서버 로그로 표면화된다.)
+        if samrefiner_available():
+            return "SAMRefiner 딥러닝 정밀화 적용"
+        return "SAMRefiner 미설치 → 룰베이스 정밀화로 폴백"
+
     def segment(self, image: Image.Image, max_regions: int) -> list[SegmentRegion]:
         import numpy as np
 

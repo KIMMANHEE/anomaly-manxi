@@ -216,10 +216,15 @@ cd frontend && npm run dev          # http://localhost:5173
 3. **모델 전환·비교** — ROI 뷰어 상단 드롭다운에서 모델을 바꾸면 그 모델로 재분할된다. 같은 이미지로:
    - **SAM2** → **SAM2Refiner (룰베이스)** → **SAM2Refiner (딥러닝)** 순으로 경계를 육안 비교.
    - 채팅으로도 가능: `"SAM2로 분할"`, `"리파이너로 분할"`(룰베이스), `"딥러닝 리파이너로 분할"`(딥러닝), `"영역 8개로"`.
-4. **속도·메모리 측정** — `cd backend && python -m scripts.bench_segment <이미지.png> --model sam2_refiner_dl --runs 3`.
+   - 딥러닝 모델은 응답 note에 적용된 정밀화 레인이 표시된다 — `(SAMRefiner 딥러닝 정밀화 적용)`이면
+     실작동, `(SAMRefiner 미설치 → 룰베이스 정밀화로 폴백)`이면 폴백이다(로그를 보지 않아도 화면에서 확인).
+4. **딥러닝 실작동 검증(육안으로 룰베이스와 비슷할 때)** —
+   `cd backend && python -m scripts.compare_refiners <이미지.png>` 로 룰베이스 vs 딥러닝 마스크를 수치 비교한다.
+   폴백 시 둘은 같은 정밀화를 쓰므로 **IoU=1.000·diff=0(동일) ⇒ 딥러닝 미작동**, 조금이라도 다르면 ⇒ 실작동이다.
+5. **속도·메모리 측정** — `python -m scripts.bench_segment <이미지.png> --model sam2_refiner_dl --runs 3`.
    딥러닝은 SAM2+SAM v1 동시 적재라 가장 느리고 메모리가 크다(룰베이스는 추가 모델 없음).
-5. **폴백 확인** — SAMRefiner/체크포인트 없이 `sam2_refiner_dl`을 고르면 결과는 나오되 서버 로그에
-   `SAMRefiner 미설치 → 룰베이스 정밀화로 폴백` 경고가 찍힌다.
+6. **폴백 원인 점검** — 폴백으로 판정되면 서버 로그의 `SAMRefiner 미설치 → 룰베이스 정밀화로 폴백` 경고와 함께,
+   아래 셋이 모두 충족됐는지 확인: `import torch / segment_anything / sam_refiner` 가능 + `SAMREFINER_SAM_CHECKPOINT` 파일 존재.
 
 > GPU 없이 UI/워크플로우만 보려면 위 [실행 방법](#실행-방법)의 mock 실행으로 충분하다(분할은 mock).
 
