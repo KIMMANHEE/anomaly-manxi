@@ -79,11 +79,27 @@ def _get_inferencer(path: str, device: str):
 
 
 def _predict(inferencer, rgb: Image.Image):
-    """버전별 predict 시그니처 차이를 흡수. 배치 반환이면 첫 항목을 꺼낸다."""
-    try:
-        out = inferencer.predict(image=rgb)
-    except TypeError:
-        out = inferencer.predict(rgb)
+    """버전별 predict 시그니처 차이를 흡수. 배치 반환이면 첫 항목을 꺼낸다.
+
+    anomalib v2.x의 TorchInferencer.predict는 PIL보다 ndarray가 안전하므로 ndarray를 우선
+    시도하고, 시그니처가 다르면 키워드/위치/PIL 순으로 폴백한다(TypeError만 흡수).
+    """
+    arr = np.asarray(rgb)  # (H, W, 3) uint8
+    last_exc: Exception | None = None
+    for call in (
+        lambda: inferencer.predict(image=arr),
+        lambda: inferencer.predict(arr),
+        lambda: inferencer.predict(image=rgb),
+        lambda: inferencer.predict(rgb),
+    ):
+        try:
+            out = call()
+            break
+        except TypeError as exc:
+            last_exc = exc
+            continue
+    else:
+        raise last_exc if last_exc else RuntimeError("predict 호출 실패")
     # ImageBatch 등 배치형이면 단일 항목 추출
     if getattr(out, "anomaly_map", None) is None and getattr(out, "pred_mask", None) is None:
         try:

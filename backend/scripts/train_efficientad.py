@@ -100,10 +100,12 @@ def main() -> int:
     )
     datamodule = Folder(**folder_kwargs)
 
+    # anomalib v2.x의 EfficientAdModelSize 값은 "small"/"medium" → CLI 약어를 매핑.
+    model_size = {"s": "small", "m": "medium"}.get(args.model_size, args.model_size)
     model_kwargs = _filtered_kwargs(
         EfficientAd,
         imagenet_dir=args.imagenet_dir,
-        model_size=args.model_size,
+        model_size=model_size,
         lr=args.lr,
         weight_decay=args.weight_decay,
     )
