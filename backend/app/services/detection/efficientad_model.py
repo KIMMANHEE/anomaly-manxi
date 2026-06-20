@@ -1,19 +1,22 @@
-"""EfficientAD 검출 모델 (Phase 3a).
+"""EfficientAD 검출 모델 (Phase 3a) — anomalib v2.x · Torch 백엔드.
 
 anomalib의 EfficientAD를 추론 백엔드로 쓴다. **품목당 모델 1개(OCOM)** 라 품목별 정상 이미지로
 미리 학습(enrollment)한 산출물을 불러와 추론한다. 학습은 `scripts/train_efficientad.py` 참고.
 
-설계 원칙(기획서 §9):
+설계 원칙(기획서 §9.6):
 - ROI는 검출 입력이 아니라 **측정·보고 범위**다. 전체(정렬) 이미지에 추론해 이상맵을 얻고,
   ROI 마스크와 교집합한 영역만 결함으로 측정한다.
-- anomalib/torch/체크포인트가 없으면 `is_available()=False` → 오케스트레이터가 mock으로 폴백한다
-  (SAM2와 동일한 graceful degradation). 따라서 dev(GPU 없음)에서도 import만으로 크래시하지 않는다.
-- 결함 `type`은 placeholder("anomaly"). type 분류 모듈은 검출 안정화 이후 단계(기획서 §9.4).
+- 마스크는 **모델이 캘리브레이션한 `pred_mask`를 우선** 사용한다(검증 정상셋의 분위수 정규화로
+  local/global 맵을 보정한 결과). `pred_mask`가 없을 때만 `EFFICIENTAD_THRESHOLD`로 anomaly_map을
+  임계하는 폴백을 쓴다. anomaly_map은 이미 분위수 정규화돼 있어 **임의 재정규화는 표시(히트맵)용으로만** 한다.
+- anomalib/torch/산출물이 없으면 `is_available()=False` → 오케스트레이터가 mock으로 폴백한다
+  (SAM2와 동일한 graceful degradation). dev(GPU 없음)에서 import만으로 크래시하지 않는다(지연 import).
+- 결함 `type`은 placeholder("anomaly"). type 분류 모듈은 추후 단계(기획서 §9.4).
 
 환경변수:
-- `EFFICIENTAD_MODEL_PATH` (필수): anomalib로 export/저장한 학습 산출물 경로(.pt/.ckpt 등).
-- `EFFICIENTAD_DEVICE` (선택, 기본 "cuda" 사용 가능 시): 추론 디바이스.
-- `EFFICIENTAD_THRESHOLD` (선택, 기본 0.5): 정규화 이상맵 임계값(0~1). 마스크 산출에 사용.
+- `EFFICIENTAD_MODEL_PATH` (필수): anomalib로 export한 torch 산출물 경로(model.pt).
+- `EFFICIENTAD_DEVICE` (선택): 추론 디바이스(기본: cuda 가능 시 cuda).
+- `EFFICIENTAD_THRESHOLD` (선택, 기본 0.5): **pred_mask가 없을 때만** 쓰는 폴백 임계(표시 정규화 0~1 기준).
 """
 from __future__ import annotations
 
@@ -26,10 +29,10 @@ from PIL import Image
 
 from app.schemas import Defect, DefectMeasurements, DetectResponse, Point, Roi
 from app.services.detection.base import DetectionModel
-from app.services.measurements import measure_mask
-# ROI 마스크/히트맵 합성은 mock과 동일 유틸 재사용(중복 구현 방지)
-from app.services.mock_detection import _jet, _roi_mask
 from app.services.detection.heatmap import encode_heatmap
+from app.services.measurements import measure_mask
+# ROI 마스크는 mock과 동일 유틸 재사용(중복 구현 방지)
+from app.services.mock_detection import _roi_mask
 
 logger = logging.getLogger(__name__)
 
@@ -66,39 +69,74 @@ def _get_inferencer(path: str, device: str):
         return cached
     from anomalib.deploy import TorchInferencer  # 지연 import (gated)
 
-    inferencer = TorchInferencer(path=path, device=device)
+    # anomalib 버전에 따라 인자명이 다를 수 있어 방어적으로 시도한다.
+    try:
+        inferencer = TorchInferencer(path=path, device=device)
+    except TypeError:
+        inferencer = TorchInferencer(path=path)  # device 인자 미지원 버전
     _INFERENCER_CACHE[key] = inferencer
     return inferencer
 
 
+def _predict(inferencer, rgb: Image.Image):
+    """버전별 predict 시그니처 차이를 흡수. 배치 반환이면 첫 항목을 꺼낸다."""
+    try:
+        out = inferencer.predict(image=rgb)
+    except TypeError:
+        out = inferencer.predict(rgb)
+    # ImageBatch 등 배치형이면 단일 항목 추출
+    if getattr(out, "anomaly_map", None) is None and getattr(out, "pred_mask", None) is None:
+        try:
+            out = out[0]
+        except Exception:
+            pass
+    return out
+
+
 def _to_numpy(x) -> np.ndarray:
-    """torch.Tensor/np.ndarray/list → np.ndarray(float)."""
     if hasattr(x, "detach"):  # torch.Tensor
         x = x.detach().cpu().numpy()
-    return np.asarray(x, dtype=float)
+    return np.asarray(x)
 
 
-def _anomaly_map(predictions, w: int, h: int) -> np.ndarray:
-    """anomalib 추론 결과에서 (H, W) 이상맵을 뽑아 원본 크기로 0~1 정규화."""
-    amap = getattr(predictions, "anomaly_map", None)
-    if amap is None:
-        raise ValueError("anomalib 추론 결과에 anomaly_map이 없습니다.")
-    arr = _to_numpy(amap)
-    arr = np.squeeze(arr)  # (1,1,H,W) 등 → (H,W)
-    if arr.ndim != 2:
+def _as_hw(arr: np.ndarray, w: int, h: int, *, nearest: bool) -> np.ndarray:
+    """(…,H,W) → (h,w)로 정리/리사이즈. nearest=마스크용, bilinear=점수용."""
+    arr = np.squeeze(arr)
+    if arr.ndim > 2:
         arr = arr.reshape(arr.shape[-2], arr.shape[-1])
-    # 원본 해상도로 리사이즈(이상맵이 축소돼 있을 수 있음)
     if arr.shape != (h, w):
+        resample = Image.NEAREST if nearest else Image.BILINEAR
         arr = np.asarray(
-            Image.fromarray(arr.astype(np.float32)).resize((w, h), Image.BILINEAR),
+            Image.fromarray(arr.astype(np.float32)).resize((w, h), resample),
             dtype=float,
         )
-    amin, amax = float(arr.min()), float(arr.max())
+    return arr.astype(float)
+
+
+def _extract_anomaly_map(predictions, w: int, h: int) -> np.ndarray | None:
+    amap = getattr(predictions, "anomaly_map", None)
+    if amap is None:
+        return None
+    return _as_hw(_to_numpy(amap), w, h, nearest=False)
+
+
+def _extract_pred_mask(predictions, w: int, h: int) -> np.ndarray | None:
+    """모델 캘리브레이션 마스크(있으면). 버전별 pred_mask/pred_masks 흡수."""
+    pm = getattr(predictions, "pred_mask", None)
+    if pm is None:
+        pm = getattr(predictions, "pred_masks", None)
+    if pm is None:
+        return None
+    arr = _as_hw(_to_numpy(pm), w, h, nearest=True)
+    return arr > 0.5
+
+
+def _normalize_for_display(amap: np.ndarray) -> np.ndarray:
+    """히트맵 표시용 0~1 min-max(마스킹엔 쓰지 않음)."""
+    amin, amax = float(amap.min()), float(amap.max())
     if amax > amin:
-        arr = (arr - amin) / (amax - amin)
-    else:
-        arr = np.zeros_like(arr)
-    return arr
+        return (amap - amin) / (amax - amin)
+    return np.zeros_like(amap)
 
 
 class EfficientAdDetection(DetectionModel):
@@ -124,20 +162,34 @@ class EfficientAdDetection(DetectionModel):
 
         path = os.environ["EFFICIENTAD_MODEL_PATH"]
         inferencer = _get_inferencer(path, _device())
-        predictions = inferencer.predict(image=rgb)
-        score = _anomaly_map(predictions, w, h)  # (H, W) 0~1, 전체 이미지
+        predictions = _predict(inferencer, rgb)
 
-        thr = float(os.environ.get("EFFICIENTAD_THRESHOLD", "0.5"))
-        anomaly_mask = score >= thr
+        amap = _extract_anomaly_map(predictions, w, h)
+        pmask = _extract_pred_mask(predictions, w, h)
+
+        # 마스크: 캘리브레이션 pred_mask 우선, 없으면 anomaly_map 임계 폴백
+        if pmask is not None:
+            anomaly_mask = pmask
+        elif amap is not None:
+            disp = _normalize_for_display(amap)
+            thr = float(os.environ.get("EFFICIENTAD_THRESHOLD", "0.5"))
+            anomaly_mask = disp >= thr
+            logger.warning(
+                "EfficientAD pred_mask 없음 → anomaly_map min-max 임계(%.2f)로 폴백", thr
+            )
+        else:
+            raise ValueError("anomalib 추론 결과에 anomaly_map/pred_mask가 모두 없습니다.")
 
         # ROI = 측정·보고 범위: 전체 검출 결과를 ROI와 교집합
         report_mask = anomaly_mask & _roi_mask(roi, w, h)
 
-        defects = self._measure_components(report_mask, score)
+        # 표시·신뢰도용 점수맵(0~1). anomaly_map 있으면 그걸, 없으면 마스크 자체.
+        disp = _normalize_for_display(amap) if amap is not None else anomaly_mask.astype(float)
 
-        # 히트맵: 전체 이미지 이상맵(원본 흑백 위 jet 오버레이)
+        defects = self._measure_components(report_mask, disp)
+
         arr = np.asarray(rgb).astype(float)
-        data_url = encode_heatmap(arr, score)
+        data_url = encode_heatmap(arr, disp)
 
         return DetectResponse(
             heatmap_data_url=data_url,
@@ -158,7 +210,7 @@ class EfficientAdDetection(DetectionModel):
             if comp.sum() < 4:  # 노이즈 제거
                 continue
             meas = measure_mask(comp)
-            conf = float(round(score[comp].mean(), 3))
+            conf = float(round(float(score[comp].mean()), 3))
             defects.append(
                 Defect(
                     id=len(defects) + 1,
