@@ -31,7 +31,13 @@ app.include_router(detect.router, prefix="/api", tags=["detect"])
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok", "phase": 1, "detection": "mock"}
+    from app.services.detection import DEFAULT_MODEL
+    from app.services.detection.registry import get_model
+
+    default = get_model(DEFAULT_MODEL)
+    # 기본 검출 엔진이 현재 환경에서 실제 동작 가능한지(아니면 mock 폴백)
+    detection = default.id if default.is_available() else "mock"
+    return {"status": "ok", "phase": 3, "detection": detection}
 
 
 # 프로덕션 정적 서빙 (빌드 산출물이 있을 때만)

@@ -7,13 +7,19 @@ import {
   Stage,
   Text,
 } from "react-konva";
-import { getSegmentModels, postDetect, postSegment } from "../lib/api";
+import {
+  getDetectModels,
+  getSegmentModels,
+  postDetect,
+  postSegment,
+} from "../lib/api";
 import { useHtmlImage } from "../lib/useHtmlImage";
 import { useSize } from "../lib/useSize";
 import { useZoomPan } from "../lib/useZoomPan";
 import { useAppStore } from "../store/useAppStore";
 import { emptyRoi, type Point, type SegmentRegion } from "../types";
 import ModelSelector from "./ModelSelector";
+import DetectModelSelector from "./DetectModelSelector";
 
 type Mode = "select" | "move";
 
@@ -38,6 +44,8 @@ export default function RoiViewer() {
   const segModel = useAppStore((s) => s.segModel);
   const maxRegions = useAppStore((s) => s.maxRegions);
   const setAvailableModels = useAppStore((s) => s.setAvailableModels);
+  const detectModel = useAppStore((s) => s.detectModel);
+  const setAvailableDetectModels = useAppStore((s) => s.setAvailableDetectModels);
   const roiConfirmed = useAppStore((s) => s.roiConfirmed);
   const setRoiConfirmed = useAppStore((s) => s.setRoiConfirmed);
   const setDetect = useAppStore((s) => s.setDetect);
@@ -62,7 +70,12 @@ export default function RoiViewer() {
       .catch(() => {
         /* 목록 로드 실패는 무시(드롭다운만 비어 있음) */
       });
-  }, [setAvailableModels]);
+    getDetectModels()
+      .then(setAvailableDetectModels)
+      .catch(() => {
+        /* 검출 모델 목록 로드 실패는 무시 */
+      });
+  }, [setAvailableModels, setAvailableDetectModels]);
 
   // 선택 모델/영역 수로 분할 실행
   const runSegment = async (img: typeof selected, model: string, regions: number) => {
@@ -146,16 +159,17 @@ export default function RoiViewer() {
     setRoiConfirmed(true);
     setBusy(true);
     try {
-      const result = await postDetect(selected.file, roiBox);
+      const result = await postDetect(selected.file, roiBox, detectModel);
       setDetect(result);
       setStage("detected");
       const n = result.defects.length;
+      const fallbackNote = result.fallback && result.note ? `\n(${result.note})` : "";
       pushMessage({
         role: "assistant",
         content:
-          n > 0
+          (n > 0
             ? `검사 완료: 결함 ${n}건을 검출했습니다. 우측 하단에서 히트맵과 측정값을 확인하세요.`
-            : "검사 완료: ROI 내에서 결함을 찾지 못했습니다.",
+            : "검사 완료: ROI 내에서 결함을 찾지 못했습니다.") + fallbackNote,
       });
     } finally {
       setBusy(false);
@@ -195,6 +209,7 @@ export default function RoiViewer() {
           <button className="tool" onClick={reset_} disabled={busy}>
             재분할
           </button>
+          <DetectModelSelector />
           <button
             className="tool primary"
             onClick={confirmAndDetect}

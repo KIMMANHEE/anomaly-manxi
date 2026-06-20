@@ -16,6 +16,17 @@
 opencv-contrib-python-headless>=4.10
 scipy>=1.10
 
+# 결함 검출(Phase 3a) — EfficientAD via anomalib (선택). 품목별 정상 이미지로 학습 후 추론한다.
+# 미설치/미학습 시 efficient_ad는 mock 검출로 폴백한다(SAM2와 동일한 graceful degradation).
+#   pip install anomalib            # torch는 위 안내대로 별도 설치
+#   # 학습(enrollment): 품목 정상 이미지 폴더로 모델 1개 생성
+#   python scripts/train_efficientad.py --normal-dir /data/<품목>/normal --out models/<품목>.pt
+#   # 추론에 사용할 학습 산출물·임계값 지정:
+#   export EFFICIENTAD_MODEL_PATH=/path/to/models/<품목>.pt
+#   export EFFICIENTAD_THRESHOLD=0.5     # 정규화 이상맵 임계(0~1, 선택)
+#   export EFFICIENTAD_DEVICE=cuda        # 선택(기본: cuda 가능 시 cuda)
+# anomalib>=1.0
+
 # SAM2Refiner(딥러닝) 사용 시(선택) — SAMRefiner(ICLR'25) 연동. pip 패키지가 아니라 저장소
 # 클론 + import 형태라 별도 설치한다(미설치 시 sam2_refiner_dl은 룰베이스 정밀화로 폴백):
 #   git clone https://github.com/linyq2117/samrefiner.git

@@ -153,3 +153,30 @@ def test_detect_returns_heatmap_and_defects():
         for key in ("width", "height", "length", "area", "diameter"):
             assert key in d["measurements"]
         assert "roundness" not in d["measurements"]
+
+
+def test_detect_models_list():
+    r = client.get("/api/detect/models")
+    assert r.status_code == 200
+    models = r.json()
+    ids = {m["id"] for m in models}
+    assert {"efficient_ad", "dinomaly2", "dlvp_clip", "mock"}.issubset(ids)
+    eff = next(m for m in models if m["id"] == "efficient_ad")
+    # 이 환경엔 torch/anomalib/체크포인트 미설치 → 사용 불가
+    assert eff["available"] is False
+    assert eff["status"] == "implemented"
+    assert next(m for m in models if m["id"] == "dinomaly2")["status"] == "planned"
+    assert next(m for m in models if m["id"] == "mock")["available"] is True
+
+
+def test_detect_falls_back_to_mock_in_dev():
+    roi = {"shape": "rect", "x": 50, "y": 50, "width": 150, "height": 150}
+    files = {"image": ("test.png", _png_bytes(), "image/png")}
+    # efficient_ad 미설치 → mock 폴백
+    data = {"roi": json.dumps(roi), "model": "efficient_ad"}
+    r = client.post("/api/detect", files=files, data=data)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["fallback"] is True
+    assert body["model"] == "mock"
+    assert body["heatmap_data_url"].startswith("data:image/png;base64,")

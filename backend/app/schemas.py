@@ -160,12 +160,30 @@ class Defect(BaseModel):
     measurements: DefectMeasurements
 
 
+# 검출 모델 메타데이터(드롭다운 + 채팅 설명용) — SegmentModelInfo와 대칭
+class DetectModelInfo(BaseModel):
+    id: str                       # "efficient_ad", "dinomaly2", "dlvp_clip", "mock"
+    label: str                    # 표시 이름
+    status: Literal["implemented", "planned"]  # 실제 구현 여부
+    available: bool               # 현재 환경에서 추론 가능(의존성+체크포인트)
+    features: str                 # 특징
+    use_cases: str                # 어떤 때 사용
+    expected_effects: str         # 기대 효과
+
+
 class DetectResponse(BaseModel):
+    # model_* 필드가 pydantic 보호 네임스페이스와 겹치는 경고 방지(SegmentResponse와 동일)
+    model_config = ConfigDict(protected_namespaces=())
+
     # 히트맵 PNG (data URL, base64)
     heatmap_data_url: str
     heatmap_width: int
     heatmap_height: int
     defects: list[Defect]
+    note: str = ""                # 사용 모델/폴백 안내
+    model: str = "mock"           # 실제 사용된 검출 모델 id
+    model_label: str = "Mock"
+    fallback: bool = False        # 요청 모델이 unavailable이라 mock으로 대체됐는지
 
 
 # ChatResponse가 뒤에 정의된 SegmentOp를 forward ref로 참조하므로 재구성

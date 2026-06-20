@@ -1,0 +1,61 @@
+"""검출 레지스트리 단위 테스트 (dev: torch/anomalib 미설치 환경).
+
+세그멘테이션 레지스트리 테스트와 대칭. 실제 EfficientAD 추론은 GPU PC + 학습 산출물 필요라
+여기서는 레지스트리 구성·게이팅·mock 폴백만 검증한다.
+"""
+from __future__ import annotations
+
+import numpy as np
+from PIL import Image
+
+from app.schemas import Roi, RoiShape
+from app.services.detection import known_model_ids, run_detection
+from app.services.detection.efficientad_model import efficientad_available
+from app.services.detection.registry import DEFAULT_MODEL, get_model
+
+
+def _img(w=128, h=128) -> Image.Image:
+    arr = (np.random.default_rng(0).random((h, w, 3)) * 255).astype("uint8")
+    return Image.fromarray(arr)
+
+
+def _roi() -> Roi:
+    return Roi(shape=RoiShape.rect, x=20, y=20, width=80, height=80)
+
+
+def test_registry_contains_expected_models():
+    ids = known_model_ids()
+    assert {"efficient_ad", "dinomaly2", "dlvp_clip", "mock"}.issubset(ids)
+    assert DEFAULT_MODEL == "efficient_ad"
+
+
+def test_efficientad_unavailable_in_dev():
+    # torch/anomalib/체크포인트 없음 → import 없이 False 반환(크래시 없음)
+    assert efficientad_available() is False
+    assert get_model("efficient_ad").is_available() is False
+
+
+def test_unknown_model_resolves_to_mock():
+    assert get_model("does_not_exist").id == "mock"
+    assert get_model(None).id == "efficient_ad"  # 기본값
+
+
+def test_efficientad_falls_back_to_mock_in_dev():
+    resp = run_detection(_img(), _roi(), "efficient_ad")
+    assert resp.fallback is True
+    assert resp.model == "mock"
+    assert resp.heatmap_data_url.startswith("data:image/png;base64,")
+
+
+def test_planned_model_falls_back_with_reason():
+    resp = run_detection(_img(), _roi(), "dinomaly2")
+    assert resp.fallback is True
+    assert resp.model == "mock"
+    assert "구현 예정" in resp.note
+
+
+def test_mock_model_runs_directly():
+    resp = run_detection(_img(), _roi(), "mock")
+    assert resp.fallback is False
+    assert resp.model == "mock"
+    assert resp.heatmap_width == 128
