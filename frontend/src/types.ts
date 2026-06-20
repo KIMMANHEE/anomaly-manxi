@@ -60,6 +60,21 @@ export interface DetectResult {
   heatmap_width: number;
   heatmap_height: number;
   defects: Defect[];
+  note?: string;
+  model?: string;
+  model_label?: string;
+  fallback?: boolean;
+}
+
+/** 검출 모델 메타데이터(드롭다운 + 설명용) — SegmentModelInfo와 동일 형태 */
+export interface DetectModelInfo {
+  id: string;
+  label: string;
+  status: "implemented" | "planned";
+  available: boolean;
+  features: string;
+  use_cases: string;
+  expected_effects: string;
 }
 
 /** 자동 분할된 한 영역. 이름/ROI여부는 사용자가 부여한다. */

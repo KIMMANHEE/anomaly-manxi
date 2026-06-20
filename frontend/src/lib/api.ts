@@ -1,5 +1,6 @@
 import type {
   ChatStage,
+  DetectModelInfo,
   DetectResult,
   Roi,
   SegmentModelInfo,
@@ -101,10 +102,21 @@ export async function postSegment(
   return r.json();
 }
 
-export async function postDetect(file: File, roi: Roi): Promise<DetectResult> {
+export async function getDetectModels(): Promise<DetectModelInfo[]> {
+  const r = await fetch("/api/detect/models");
+  if (!r.ok) throw new Error(`detect/models 실패: ${r.status}`);
+  return r.json();
+}
+
+export async function postDetect(
+  file: File,
+  roi: Roi,
+  model?: string,
+): Promise<DetectResult> {
   const fd = new FormData();
   fd.append("image", file, file.name);
   fd.append("roi", JSON.stringify(roi));
+  if (model) fd.append("model", model);
   const r = await fetch("/api/detect", { method: "POST", body: fd });
   if (!r.ok) throw new Error(`detect 실패: ${r.status}`);
   return r.json();
