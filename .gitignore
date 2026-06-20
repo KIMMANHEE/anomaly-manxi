@@ -21,3 +21,12 @@ frontend/dist/
 backend/app/static/
 backend/checkpoints/*.pt
 backend/checkpoints/*.pt
+
+# Deep Learning Models
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.engine
+
+backend/checkpoints/
