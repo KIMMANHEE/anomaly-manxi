@@ -205,5 +205,16 @@ class DetectResponse(BaseModel):
     fallback: bool = False        # 요청 모델이 unavailable이라 mock으로 대체됐는지
 
 
+# 재로딩 설정(체크포인트·디바이스 등) — GET/POST /api/settings
+class SettingsUpdate(BaseModel):
+    values: dict[str, str]            # 재로딩 키 → 새 값(빈 문자열=해제)
+
+
+class SettingsResponse(BaseModel):
+    values: dict[str, str | None]     # 재로딩 키별 effective 값
+    segment_models: list[SegmentModelInfo]  # 적용 후 갱신된 가용성
+    detect_models: list[DetectModelInfo]
+
+
 # ChatResponse가 뒤에 정의된 SegmentOp를 forward ref로 참조하므로 재구성
 ChatResponse.model_rebuild()
