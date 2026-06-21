@@ -34,8 +34,9 @@ anomaly-manxi/
 ## 개발 단계
 
 - **Phase 1 (완료)**: UI 전체 + 이미지/폴더 드래그드롭 + 다중 명명 세그먼트 ROI 워크플로우 + 채팅 + **mock 검출**. GPU 불필요.
-- **Phase 2 (진행 중)**: ROI 세그멘테이션 **모델 선택**(SAM2 / SAM2Refiner 룰베이스·딥러닝 / SAM3 / EdgeSAM) — 아래 표 참고. **SAM2·SAM2Refiner(룰베이스+딥러닝) 구현** → (SAM3/EdgeSAM).
-- **Phase 3**: 실제 anomaly detection(PyTorch) + OpenCV 측정 + C++ 룰 모듈(pybind11).
+- **Phase 2 (완료)**: ROI 세그멘테이션 **모델 선택** — **SAM2 · SAM2Refiner(룰베이스+딥러닝) 구현·GPU 검증 완료**(아래 표). SAM3/EdgeSAM은 예정.
+- **Phase 3 (진행 중)**: 실제 anomaly detection(PyTorch). **EfficientAD(anomalib) 구현·GPU PC 동작 확정** — 품목별 정상 학습 → ms급 추론 → ROI 교집합 측정. 이후 Dinomaly2(few-shot)·결함 type 분류 예정. 아래 [결함 검출](#결함-검출--efficientad-phase-3a) 참고.
+- **모델 파라미터 컨트롤 패널**: ROI 뷰어 **⚙ 파라미터**에서 각 모델(SAM2/Refiner/EfficientAD)의 튜닝 파라미터를 UI에서 확인·조정(라이브)하고 체크포인트·디바이스를 교체(재로딩)한다. 아래 [모델 파라미터 컨트롤](#모델-파라미터-컨트롤-패널) 참고.
 - **Phase 4 (선택)**: Electron 데스크톱 패키징.
 
 ## ROI 세그멘테이션 모델
@@ -292,6 +293,47 @@ cd ~/repo/anomaly_manxi/anomaly-manxi/frontend && npm run dev   # http://localho
 | 딥러닝 note가 `(딥러닝 정밀화 적용)`인데 결과가 룰베이스와 같음 | 런타임 폴백이 직전엔 설정 기준 예측으로 표시됐을 수 있음 → 현재는 실행 후 `(런타임 오류 → 룰베이스로 폴백)`으로 정정 표시. 서버 로그 `SAMRefiner 정밀화 실패`의 스택트레이스로 원인(예: 위 FastGeodis) 확인 |
 | 딥러닝 정밀화 중 `CUDA out of memory` | SAM2+SAM v1 동시 적재. `export SAMREFINER_MODEL_TYPE=vit_l`(또는 `vit_b`)로 낮추거나 `SAM2_MAX_SIDE`를 줄임 |
 | sam2 설치 중 CUDA extension 빌드 경고 | 선택 기능이라 **무시 가능**(없어도 동작) |
+
+## 결함 검출 — EfficientAD (Phase 3a)
+
+ROI를 확정하고 **"확정 & 검사"** 를 누르면 선택된 검출 엔진이 이상(anomaly)을 찾아 **히트맵 + 결함 측정표**를
+돌려준다. 세그멘테이션과 동일한 교체형 레지스트리(`backend/app/services/detection/`)이며, 엔진이 미설치/미학습이면
+**mock으로 자동 폴백**한다(개발 환경 워크플로우 확인용).
+
+| 모델 | 상태 | 특징 |
+|---|---|---|
+| **EfficientAD** | 구현(기본) | anomalib student-teacher + AE. 품목당 모델 1개(OCOM), ms급 추론·픽셀 이상맵 |
+| **mock** | 구현 | GPU 없이 워크플로우/측정 검증 |
+| Dinomaly2 / DLVP-CLIP | 예정 | few-shot 다품목 / zero-shot 콜드스타트 |
+
+- **ROI = 측정·보고 범위**: 전체(정렬) 이미지에 검출 → 이상맵 → **모델 캘리브레이션 `pred_mask` 우선**(없으면
+  `EFFICIENTAD_THRESHOLD`로 임계) → ROI 마스크와 교집합한 결함만 연결요소별 측정.
+- **학습(enrollment)**: 품목 정상 이미지 폴더로 `python -m scripts.train_efficientad ...` → `model.pt` export
+  (anomalib v2.x: batch=1·Normalize 금지·ImageNette 필요. 상세 `docs/기획서.md` §9.6).
+- **실행(GPU PC)**: 산출물 경로만 지정하면 된다. 가용성은 `GET /api/detect/models`의 `efficient_ad`가 `available:true`.
+
+```bash
+export EFFICIENTAD_MODEL_PATH=$(pwd)/checkpoints/efficientad_model.pt
+export EFFICIENTAD_DEVICE=cuda          # 선택(기본: cuda 가능 시 cuda)
+```
+
+> 위 환경변수는 아래 **모델 파라미터 컨트롤 패널의 "재로딩 설정"** 에서 UI로도 바꿀 수 있다(env 없이 모델 교체).
+
+## 모델 파라미터 컨트롤 패널
+
+ROI 뷰어 툴바의 **⚙ 파라미터** 버튼을 누르면 선택된 분할/검출 모델의 파라미터를 한 패널에서 확인·조정한다.
+각 항목에 **의미(무엇인지)와 기대효과(바꾸면 어떻게 되는지)** 가 함께 표시된다. 두 종류로 나뉜다:
+
+- **라이브 파라미터**(요청마다·즉시 반영, 서버 무상태): 슬라이더/입력으로 바꾸면 다음 분할/검사부터 적용된다
+  (값은 브라우저에 모델별 저장). 전송 경로는 `POST /api/segment`·`/api/detect`의 `params`(JSON) 폼.
+  - SAM2: `points_per_side` · `pred_iou_thresh` · `stability_score_thresh` · `min_mask_region_area` · `max_side`
+  - SAM2Refiner(룰): `guided_radius` · `guided_eps` / (딥러닝): `iters` · `strength` · `gamma`
+  - EfficientAD: `threshold`(pred_mask 없을 때) · `min_component_size`
+- **재로딩 설정**(적용 버튼·전역·모델 재적재): 체크포인트·디바이스·`model_type`·`model_path`를 UI에서 바꿔
+  **적용**하면 서버가 설정을 파일에 저장하고(재시작 후 유지) 해당 캐시를 비워 다음 추론에 재적재한다.
+  - 즉 `SAM2_CHECKPOINT` · `EFFICIENTAD_MODEL_PATH` · `*_DEVICE` · `SAMREFINER_MODEL_TYPE` 등을 **env 대신 UI에서** 바꿀 수 있다.
+  - 저장: `backend/runtime_settings.json`(.gitignore). 우선순위는 **UI 설정 > env > 기본값**.
+  - API: `GET /api/settings`(현재값) · `POST /api/settings`(적용 후 갱신된 모델 가용성 반환).
 
 ## 사전 준비물 (Prerequisites)
 
