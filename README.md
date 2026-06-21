@@ -359,18 +359,36 @@ ROI 뷰어 툴바의 **⚙ 파라미터** 버튼을 누르면 선택된 분할/�
 
 ## 실행 방법
 
-> **⚠️ 이 절은 SAM2 없이 동작하는 기본(mock) 실행입니다.**
-> 아래처럼 새 `.venv` + 일반 `uvicorn`으로 띄우면 torch/sam2와 환경변수가 없어
-> `/api/segment`가 **항상 mock 분할로 동작**합니다(실제 SAM2 추론 아님).
-> **실제 SAM2를 켜려면** 위 [SAM2 실제 사용 (GPU PC)](#sam2-실제-사용-gpu-pc--검증된-설치-절차) 절을 따르고,
-> 백엔드는 `cd backend && ./run_sam2.sh` 로 실행하세요(=`.venv-gpu` 활성화 + 체크포인트 환경변수 + uvicorn).
+이 절은 **새 PC에서 이 소스가 제공하는 모든 기능을 실행**하기 위한 종합 가이드입니다. 먼저
+[사전 준비물](#사전-준비물-prerequisites)을 설치한 뒤, 아래 **0) 기능 → 실행 방법** 표에서 켜려는 기능의
+경로(Path)를 고릅니다. 무거운 설치/체크포인트/트러블슈팅 상세는 위의
+[SAM2 실제 사용 (GPU PC)](#sam2-실제-사용-gpu-pc--검증된-설치-절차) ·
+[결함 검출 — EfficientAD](#결함-검출--efficientad-phase-3a) ·
+[모델 파라미터 컨트롤 패널](#모델-파라미터-컨트롤-패널) 절을 참고합니다(여기서는 실행 흐름만 정리).
 
-> 아래 경로는 **레포 루트**(`anomaly-manxi/`) 기준입니다. `backend`와 `frontend`는
-> 서로 **형제 폴더**이므로, 한쪽 폴더 안에서 다른 쪽으로 바로 `cd` 하면 실패합니다.
-> 항상 루트에서 시작하세요.
+> 아래 경로는 **레포 루트**(`anomaly-manxi/`) 기준입니다. `backend`와 `frontend`는 서로 **형제 폴더**이므로
+> 한쪽 폴더 안에서 다른 쪽으로 바로 `cd` 하면 실패합니다. 항상 루트에서 시작하세요.
 
-### 1) 백엔드 (FastAPI)
+### 0) 기능 → 실행 방법 한눈에
 
+| 기능 | 동작 조건 | 켜는 법 | 확인 |
+|---|---|---|---|
+| UI·ROI 워크플로우·측정·표시 | 항상(GPU 불필요) | **Path A** | 화면 동작 |
+| mock 분할 / mock 검출 | 항상 | **Path A** | 드롭다운에서 `mock` |
+| SAM2 자동 분할 | torch+sam2+체크포인트 | **Path B** | `/api/segment/models` → `sam2` `available:true` |
+| SAM2Refiner (룰베이스) | SAM2와 동일(추가 설치 없음) | **Path B** | `sam2_refiner` `available:true` |
+| SAM2Refiner (딥러닝) | +segment_anything+sam_refiner+SAM v1 ckpt | **Path B** + SAMRefiner 설치 | `sam2_refiner_dl` `available:true` |
+| EfficientAD 결함 검출 | torch+anomalib+학습된 `model.pt` | **Path B** + 품목 학습 | `/api/detect/models` → `efficient_ad` `available:true` |
+| 모델 파라미터 패널(라이브/재로딩) | 항상(백엔드+프런트만) | 추가 실행 없음 | ROI 뷰어 **⚙ 파라미터** |
+| 단일 서버 배포(dev 서버 없이) | 프런트 빌드 | **Path C** | `http://localhost:8000` 단독 |
+
+> 선택한 모델이 미설치/미가용이면 **자동으로 mock으로 폴백**하고 응답 note에 사유를 표시합니다(어느 PC에서도 안전).
+
+### Path A — 기본 실행 (mock, GPU 불필요)
+
+UI·ROI 워크플로우·측정/표시·**파라미터 패널**까지 그대로 동작하고, **분할/검출만 mock**입니다.
+
+**1) 백엔드 (FastAPI)** — 터미널 1
 ```bash
 cd backend
 python3 -m venv .venv          # 3.12 사용 시: python3.12 -m venv .venv
@@ -380,15 +398,81 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
 
-### 2) 프론트엔드 (React) — 새 터미널
-
+**2) 프론트엔드 (React)** — 터미널 2 (레포 루트에서 시작)
 ```bash
-cd frontend                    # 레포 루트에서 시작 (backend 안이 아님)
+cd frontend
 npm install
 npm run dev          # http://localhost:5173 (백엔드 8000으로 프록시)
 ```
-
 브라우저에서 `http://localhost:5173` 접속.
+
+### Path B — 전체 기능 실행 (GPU PC)
+
+실제 **SAM2 / SAM2Refiner(룰·딥러닝) / EfficientAD**를 켭니다. venv(`.venv-gpu`)·torch·딥러닝 의존성
+**설치 상세는 위 절**을 따르고(중복 방지), 여기서는 **실행 명령**만 정리합니다. 프런트는 Path A의 2)와 동일합니다.
+
+- **공통 설치**: `.venv-gpu`(Python 3.12) + `torch`(CUDA 인덱스 URL) + `uv pip install -r requirements-gpu.txt`.
+  자세히 → [SAM2 실제 사용 (GPU PC)](#sam2-실제-사용-gpu-pc--검증된-설치-절차).
+- **SAM2 (+ 룰베이스 리파이너)** — 체크포인트만 받으면 둘 다 켜집니다(룰 리파이너는 추가 설치 없음):
+  ```bash
+  cd backend
+  export SAM2_CHECKPOINT=$(pwd)/checkpoints/sam2.1_hiera_large.pt
+  export SAM2_MODEL_CFG=configs/sam2.1/sam2.1_hiera_l.yaml
+  ./run_sam2.sh        # .venv-gpu 활성화 + env + uvicorn(8000)
+  ```
+- **SAM2Refiner (딥러닝)** — SAMRefiner 설치 후, `run_sam2.sh` 전에 env 추가 export(미설치 시 룰베이스로 폴백):
+  ```bash
+  export SAMREFINER_SAM_CHECKPOINT=$(pwd)/samrefiner/sam_vit_h_4b8939.pth
+  export SAMREFINER_MODEL_TYPE=vit_h            # 메모리 부족 시 vit_l/vit_b
+  export PYTHONPATH=$(pwd)/samrefiner:$PYTHONPATH
+  export SAMREFINER_DEVICE=cpu                  # FastGeodis가 CPU 빌드면 필수
+  ./run_sam2.sh
+  ```
+- **EfficientAD 결함 검출** — 품목 정상 이미지로 모델을 학습한 뒤 경로를 지정:
+  ```bash
+  # 1) 품목 학습(enrollment) → model.pt
+  python -m scripts.train_efficientad --normal-dir <정상이미지폴더> --out checkpoints/efficientad_model.pt
+  # 2) 추론에 사용
+  export EFFICIENTAD_MODEL_PATH=$(pwd)/checkpoints/efficientad_model.pt
+  export EFFICIENTAD_DEVICE=cuda               # 선택(기본 자동)
+  ```
+  > 위 체크포인트·디바이스 env는 **⚙ 파라미터 → 재로딩 설정**에서 UI로도 바꿀 수 있습니다(env 없이 모델 교체).
+
+### Path C — 단일 서버 배포 (프런트 빌드 → 백엔드 정적 서빙)
+
+Vite dev 서버 없이 **백엔드 하나(8000)** 로 UI까지 서빙합니다.
+```bash
+cd frontend && npm install && npm run build    # dist/ 생성
+cp -r dist/* ../backend/app/static/            # 백엔드 정적 폴더로 복사
+cd ../backend && uvicorn app.main:app --port 8000   # 또는 ./run_sam2.sh
+# → http://localhost:8000 (app/static 가 있으면 프런트까지 단독 서빙)
+```
+
+### CLI 스크립트 (학습·검증)
+
+```bash
+cd backend     # .venv 또는 .venv-gpu 활성화 상태에서
+```
+| 스크립트 | 용도 | 실행 |
+|---|---|---|
+| `train_efficientad` | 품목 정상 학습 → `model.pt`(enrollment) | `python -m scripts.train_efficientad --normal-dir <폴더> --out <model.pt>` |
+| `bench_segment` | 분할 속도·GPU 메모리 측정 | `python -m scripts.bench_segment <이미지> --model sam2 --runs 3` |
+| `compare_refiners` | 룰 vs 딥러닝 정밀화 IoU 비교 | `python -m scripts.compare_refiners <이미지>` |
+
+### 가용성·동작 확인
+
+```bash
+curl -s http://localhost:8000/api/health
+curl -s http://localhost:8000/api/segment/models | python3 -m json.tool   # sam2 / sam2_refiner / sam2_refiner_dl
+curl -s http://localhost:8000/api/detect/models  | python3 -m json.tool   # efficient_ad
+curl -s http://localhost:8000/api/settings       | python3 -m json.tool   # 재로딩 설정 현재값
+```
+
+### 모델 파라미터 패널 (추가 실행 없음)
+
+백엔드+프런트만 떠 있으면 ROI 뷰어 툴바의 **⚙ 파라미터**에서 분할/검출 모델의 파라미터를 조정합니다 — 별도
+프로세스가 필요 없습니다. **라이브**(슬라이더, 다음 검사부터 즉시)와 **재로딩 설정**(체크포인트·디바이스 교체 →
+적용 시 재적재·파일 저장)을 한 패널에서 다룹니다. 상세는 [모델 파라미터 컨트롤 패널](#모델-파라미터-컨트롤-패널) 참고.
 
 ## 테스트
 
