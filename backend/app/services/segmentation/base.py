@@ -9,7 +9,7 @@ from abc import ABC, abstractmethod
 
 from PIL import Image
 
-from app.schemas import SegmentModelInfo, SegmentRegion
+from app.schemas import ModelParameter, SegmentModelInfo, SegmentRegion
 
 # 영역별 표시 색상 팔레트(인덱스 순환)
 PALETTE = [
@@ -40,8 +40,14 @@ class SegmentationModel(ABC):
         """현재 환경에서 추론 가능한지(의존성/체크포인트 설치 여부)."""
 
     @abstractmethod
-    def segment(self, image: Image.Image, max_regions: int) -> list[SegmentRegion]:
-        """이미지를 최대 max_regions개의 영역으로 분할."""
+    def segment(
+        self, image: Image.Image, max_regions: int, params: dict | None = None
+    ) -> list[SegmentRegion]:
+        """이미지를 최대 max_regions개의 영역으로 분할. params=라이브 튜닝 오버라이드."""
+
+    def parameters(self) -> list[ModelParameter]:
+        """이 모델의 튜닝 파라미터 스키마(없으면 빈 리스트)."""
+        return []
 
     def refinement_note(self) -> str | None:
         """현재 환경에서 실제로 적용되는 정밀화 레인을 한 줄로 설명(없으면 None).
@@ -68,4 +74,5 @@ class SegmentationModel(ABC):
             features=self.features,
             use_cases=self.use_cases,
             expected_effects=self.expected_effects,
+            parameters=self.parameters(),
         )

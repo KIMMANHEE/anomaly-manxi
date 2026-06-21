@@ -71,7 +71,13 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
-def run_samrefiner(infer_arr: np.ndarray, init_masks: list[np.ndarray]) -> list[np.ndarray]:
+def run_samrefiner(
+    infer_arr: np.ndarray,
+    init_masks: list[np.ndarray],
+    iters: int | None = None,
+    strength: int | None = None,
+    gamma: float | None = None,
+) -> list[np.ndarray]:
     """SAM2 거친 마스크들을 SAMRefiner로 정밀화한다.
 
     infer_arr  : 추론 해상도 RGB ndarray(SAM2가 본 이미지와 동일 좌표계).
@@ -106,9 +112,11 @@ def run_samrefiner(infer_arr: np.ndarray, init_masks: list[np.ndarray]) -> list[
             coarse,
             sam,
             use_samhq=use_hq,
-            iters=_env_int("SAMREFINER_ITERS", 5),
-            strength=_env_int("SAMREFINER_STRENGTH", 30),
-            gamma=_env_float("SAMREFINER_GAMMA", 4.0),
+            iters=iters if iters is not None else _env_int("SAMREFINER_ITERS", 5),
+            strength=(
+                strength if strength is not None else _env_int("SAMREFINER_STRENGTH", 30)
+            ),
+            gamma=gamma if gamma is not None else _env_float("SAMREFINER_GAMMA", 4.0),
         )
     finally:
         if device.startswith("cuda"):

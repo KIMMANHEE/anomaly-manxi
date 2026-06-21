@@ -6,8 +6,9 @@
 from __future__ import annotations
 
 import io
+import json
 
-from fastapi import APIRouter, File, Form, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from PIL import Image
 
 from app.schemas import SegmentModelInfo, SegmentResponse
@@ -26,6 +27,11 @@ async def segment(
     image: UploadFile = File(...),
     model: str = Form("sam2"),
     max_regions: int = Form(10),
+    params: str = Form("{}"),  # 라이브 파라미터 오버라이드(JSON)
 ) -> SegmentResponse:
+    try:
+        parsed = json.loads(params or "{}")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"잘못된 params: {exc}") from exc
     pil = Image.open(io.BytesIO(await image.read()))
-    return run_segmentation(pil, model, max_regions)
+    return run_segmentation(pil, model, max_regions, parsed)

@@ -20,6 +20,7 @@ import { useAppStore } from "../store/useAppStore";
 import { emptyRoi, type Point, type SegmentRegion } from "../types";
 import ModelSelector from "./ModelSelector";
 import DetectModelSelector from "./DetectModelSelector";
+import ModelParametersPanel from "./ModelParametersPanel";
 
 type Mode = "select" | "move";
 
@@ -46,6 +47,8 @@ export default function RoiViewer() {
   const setAvailableModels = useAppStore((s) => s.setAvailableModels);
   const detectModel = useAppStore((s) => s.detectModel);
   const setAvailableDetectModels = useAppStore((s) => s.setAvailableDetectModels);
+  const segModelParams = useAppStore((s) => s.segModelParams);
+  const detectModelParams = useAppStore((s) => s.detectModelParams);
   const roiConfirmed = useAppStore((s) => s.roiConfirmed);
   const setRoiConfirmed = useAppStore((s) => s.setRoiConfirmed);
   const setDetect = useAppStore((s) => s.setDetect);
@@ -57,6 +60,8 @@ export default function RoiViewer() {
   const htmlImg = useHtmlImage(selected?.url ?? null);
   const { ref: wrapRef, size } = useSize();
   const [mode, setMode] = useState<Mode>("select");
+
+  const [showParams, setShowParams] = useState(false);
 
   const { view, reset, onWheel, onDragEnd } = useZoomPan();
   useEffect(() => {
@@ -82,7 +87,11 @@ export default function RoiViewer() {
     if (!img) return;
     setBusy(true);
     try {
-      const res = await postSegment(img.file, { model, maxRegions: regions });
+      const res = await postSegment(img.file, {
+        model,
+        maxRegions: regions,
+        params: segModelParams[model],
+      });
       setSegments(res.segments);
       pushMessage({
         role: "assistant",
@@ -159,7 +168,12 @@ export default function RoiViewer() {
     setRoiConfirmed(true);
     setBusy(true);
     try {
-      const result = await postDetect(selected.file, roiBox, detectModel);
+      const result = await postDetect(
+        selected.file,
+        roiBox,
+        detectModel,
+        detectModelParams[detectModel],
+      );
       setDetect(result);
       setStage("detected");
       const n = result.defects.length;
@@ -209,6 +223,13 @@ export default function RoiViewer() {
           <button className="tool" onClick={reset_} disabled={busy}>
             재분할
           </button>
+          <button
+            className={showParams ? "tool active" : "tool"}
+            onClick={() => setShowParams((v) => !v)}
+            title="모델 파라미터"
+          >
+            ⚙ 파라미터
+          </button>
           <DetectModelSelector />
           <button
             className="tool primary"
@@ -219,6 +240,8 @@ export default function RoiViewer() {
           </button>
         </span>
       </div>
+
+      {showParams && <ModelParametersPanel />}
 
       <div className="stage-wrap" ref={wrapRef}>
         {htmlImg && size.width > 0 && (

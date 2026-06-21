@@ -54,6 +54,8 @@ class MockSegmentation(SegmentationModel):
     def is_available(self) -> bool:
         return True
 
-    def segment(self, image: Image.Image, max_regions: int) -> list[SegmentRegion]:
+    def segment(
+        self, image: Image.Image, max_regions: int, params: dict | None = None
+    ) -> list[SegmentRegion]:
         w, h = image.size
         return mock_segments(w, h, max_regions)

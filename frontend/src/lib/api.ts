@@ -87,6 +87,7 @@ export async function getSegmentModels(): Promise<SegmentModelInfo[]> {
 export interface SegmentOptions {
   model?: string;
   maxRegions?: number;
+  params?: Record<string, unknown>;
 }
 
 export async function postSegment(
@@ -97,6 +98,7 @@ export async function postSegment(
   fd.append("image", file, file.name);
   fd.append("model", opts.model ?? "sam2");
   fd.append("max_regions", String(opts.maxRegions ?? 10));
+  if (opts.params) fd.append("params", JSON.stringify(opts.params));
   const r = await fetch("/api/segment", { method: "POST", body: fd });
   if (!r.ok) throw new Error(`segment 실패: ${r.status}`);
   return r.json();
@@ -112,11 +114,13 @@ export async function postDetect(
   file: File,
   roi: Roi,
   model?: string,
+  params?: Record<string, unknown>,
 ): Promise<DetectResult> {
   const fd = new FormData();
   fd.append("image", file, file.name);
   fd.append("roi", JSON.stringify(roi));
   if (model) fd.append("model", model);
+  if (params) fd.append("params", JSON.stringify(params));
   const r = await fetch("/api/detect", { method: "POST", body: fd });
   if (!r.ok) throw new Error(`detect 실패: ${r.status}`);
   return r.json();

@@ -18,9 +18,54 @@ import os
 
 from PIL import Image
 
-from app.schemas import Point, SegmentRegion
+from app.schemas import ModelParameter, Point, SegmentRegion
 from app.services.measurements import mask_to_polygon
+from app.services.model_params import pget
 from app.services.segmentation.base import PALETTE, SegmentationModel
+
+# SAM2 자동 마스크 생성기 노브의 라이브 오버라이드 키 → (cast, SAM2 라이브러리 기본값)
+_GEN_KNOBS = {
+    "points_per_side": (int, 32),
+    "pred_iou_thresh": (float, 0.88),
+    "stability_score_thresh": (float, 0.95),
+    "min_mask_region_area": (int, 0),
+}
+
+
+def sam2_param_specs() -> list[ModelParameter]:
+    """SAM2 분할 라이브 파라미터 스키마(SAM2 및 두 Refiner가 공유)."""
+    return [
+        ModelParameter(
+            id="max_side", label="최대 변 길이", group="SAM2", unit="px",
+            default=_DEFAULT_MAX_SIDE, min=512, max=4096, step=128,
+            description="추론 전 이미지 긴 변을 이 크기로 다운스케일(0=리사이즈 안 함).",
+            effect="↑ 미세 경계 보존·정밀하지만 느리고 VRAM↑ / ↓ 빠르지만 경계 뭉개짐.",
+        ),
+        ModelParameter(
+            id="points_per_side", label="격자 점 밀도", group="SAM2",
+            default=32, min=8, max=64, step=4,
+            description="자동 분할용 프롬프트 격자 밀도(한 변당 점 개수).",
+            effect="↑ 더 많은/작은 영역 검출(느림) / ↓ 큰 영역 위주(빠름).",
+        ),
+        ModelParameter(
+            id="pred_iou_thresh", label="마스크 IoU 임계", group="SAM2",
+            default=0.88, min=0.0, max=1.0, step=0.01,
+            description="예측 마스크 품질(IoU) 하한.",
+            effect="↑ 확실한 마스크만 남아 영역수↓·잡음↓ / ↓ 더 많이 검출되나 거짓 영역↑.",
+        ),
+        ModelParameter(
+            id="stability_score_thresh", label="안정도 임계", group="SAM2",
+            default=0.95, min=0.0, max=1.0, step=0.01,
+            description="마스크 임계 변화에 대한 경계 안정도 하한.",
+            effect="↑ 경계가 안정적인 영역만 / ↓ 불안정 영역도 포함.",
+        ),
+        ModelParameter(
+            id="min_mask_region_area", label="최소 영역 크기", group="SAM2", unit="px",
+            default=0, min=0, max=5000, step=50,
+            description="이보다 작은 분할 영역/구멍 제거(0=끔).",
+            effect="↑ 작은 잡티 제거 / ↓ 작은 구조도 유지.",
+        ),
+    ]
 
 _DEFAULT_CFG = "configs/sam2.1/sam2.1_hiera_l.yaml"
 _DEFAULT_MAX_SIDE = 2048
@@ -29,15 +74,17 @@ _DEFAULT_MAX_SIDE = 2048
 _GENERATOR_CACHE: dict = {}
 
 
-def _get_generator(cfg: str, ckpt: str, device: str):
-    key = (cfg, ckpt, device)
+def _get_generator(cfg: str, ckpt: str, device: str, gen_kwargs: dict | None = None):
+    gen_kwargs = gen_kwargs or {}
+    # mask-gen 노브가 다르면 별도 생성기를 캐시(같은 조합 재사용).
+    key = (cfg, ckpt, device, tuple(sorted(gen_kwargs.items())))
     gen = _GENERATOR_CACHE.get(key)
     if gen is None:
         from sam2.automatic_mask_generator import SAM2AutomaticMaskGenerator
         from sam2.build_sam import build_sam2
 
         model = build_sam2(cfg, ckpt, device=device, apply_postprocessing=False)
-        gen = SAM2AutomaticMaskGenerator(model)
+        gen = SAM2AutomaticMaskGenerator(model, **gen_kwargs)
         _GENERATOR_CACHE[key] = gen
     return gen
 
@@ -52,7 +99,7 @@ def sam2_available() -> bool:
     return bool(ckpt and os.path.isfile(ckpt))
 
 
-def generate_sam2_masks(image: Image.Image, max_regions: int):
+def generate_sam2_masks(image: Image.Image, max_regions: int, params: dict | None = None):
     """SAM2 자동 분할 → 면적 상위 max_regions개 마스크.
 
     다운스케일(SAM2_MAX_SIDE)·OOM 재시도·배경 제외·상위 N 선택을 공통 처리해
@@ -72,16 +119,23 @@ def generate_sam2_masks(image: Image.Image, max_regions: int):
     device = os.environ.get(
         "SAM2_DEVICE", "cuda" if torch.cuda.is_available() else "cpu"
     )
-    generator = _get_generator(cfg, ckpt, device)
+    # 라이브 오버라이드: mask-gen 노브(params에 있는 것만 전달, 없으면 SAM2 기본값)
+    gen_kwargs = {}
+    for knob, (cast, _default) in _GEN_KNOBS.items():
+        v = pget(params, knob, None, cast)
+        if v is not None:
+            gen_kwargs[knob] = v
+    generator = _get_generator(cfg, ckpt, device, gen_kwargs)
 
     image = image.convert("RGB")
     orig_w, orig_h = image.size
 
     # 초고해상도 이미지는 추론 전 다운스케일(CUDA OOM 방지). 폴리곤은 원본 좌표로 복원.
     try:
-        max_side = int(os.environ.get("SAM2_MAX_SIDE", _DEFAULT_MAX_SIDE))
+        env_max_side = int(os.environ.get("SAM2_MAX_SIDE", _DEFAULT_MAX_SIDE))
     except ValueError:
-        max_side = _DEFAULT_MAX_SIDE
+        env_max_side = _DEFAULT_MAX_SIDE
+    max_side = pget(params, "max_side", env_max_side, int)  # 라이브 오버라이드
     scale = 1.0
     if max_side > 0 and max(orig_w, orig_h) > max_side:
         scale = max_side / max(orig_w, orig_h)
@@ -133,10 +187,15 @@ class SAM2Segmentation(SegmentationModel):
     def is_available(self) -> bool:
         return sam2_available()
 
-    def segment(self, image: Image.Image, max_regions: int) -> list[SegmentRegion]:
+    def parameters(self) -> list[ModelParameter]:
+        return sam2_param_specs()
+
+    def segment(
+        self, image: Image.Image, max_regions: int, params: dict | None = None
+    ) -> list[SegmentRegion]:
         import numpy as np
 
-        masks, _arr, inv, orig_w, orig_h = generate_sam2_masks(image, max_regions)
+        masks, _arr, inv, orig_w, orig_h = generate_sam2_masks(image, max_regions, params)
         segments: list[SegmentRegion] = []
         for i, m in enumerate(masks):
             poly = mask_to_polygon(np.asarray(m["segmentation"], dtype=bool))

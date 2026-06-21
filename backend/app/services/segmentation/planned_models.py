@@ -18,7 +18,9 @@ class _PlannedModel(SegmentationModel):
     def is_available(self) -> bool:
         return False
 
-    def segment(self, image: Image.Image, max_regions: int) -> list[SegmentRegion]:
+    def segment(
+        self, image: Image.Image, max_regions: int, params: dict | None = None
+    ) -> list[SegmentRegion]:
         raise NotImplementedError(f"{self.id} 모델은 아직 구현되지 않았습니다.")
 
 

@@ -164,7 +164,7 @@ def test_run_segmentation_appends_refinement_note(monkeypatch):
         def is_available(self):
             return True
 
-        def segment(self, image, max_regions):
+        def segment(self, image, max_regions, params=None):
             return mock_segments(image.width, image.height, 2)
 
         def refinement_note(self):

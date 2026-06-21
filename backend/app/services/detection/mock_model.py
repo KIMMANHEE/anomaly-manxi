@@ -23,5 +23,7 @@ class MockDetection(DetectionModel):
     def is_available(self) -> bool:
         return True
 
-    def detect(self, image: Image.Image, roi: Roi) -> DetectResponse:
+    def detect(
+        self, image: Image.Image, roi: Roi, params: dict | None = None
+    ) -> DetectResponse:
         return _mock_run(image, roi)

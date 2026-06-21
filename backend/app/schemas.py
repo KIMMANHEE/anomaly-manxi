@@ -103,6 +103,23 @@ class SegmentRegion(BaseModel):
     color: str = "#38bdf8"        # 표시 색상
 
 
+# 모델 튜닝 파라미터 1개의 스키마(프런트가 그대로 컨트롤로 렌더 — 단일 소스)
+class ModelParameter(BaseModel):
+    id: str                       # params dict 키
+    label: str                    # 표시 이름
+    type: Literal["number", "select", "checkbox", "text"] = "number"
+    scope: Literal["live", "reload"] = "live"  # live=요청마다, reload=설정 저장+재적재
+    group: str = ""               # UI 그룹(예: "SAM2", "정밀화", "EfficientAD")
+    default: float | int | str | bool | None = None
+    min: float | None = None
+    max: float | None = None
+    step: float | None = None
+    options: list[dict] = Field(default_factory=list)  # select용 [{label, value}]
+    unit: str = ""                # 표시 단위(px 등)
+    description: str = ""         # 무엇인지
+    effect: str = ""             # 바꾸면 어떻게 되는지(기대효과)
+
+
 # 세그멘테이션 모델 메타데이터(드롭다운 + 채팅 설명용)
 class SegmentModelInfo(BaseModel):
     id: str                       # "sam2", "sam2_refiner", "sam3", "edge_sam", "mock"
@@ -112,6 +129,7 @@ class SegmentModelInfo(BaseModel):
     features: str                 # 특징
     use_cases: str                # 어떤 때 사용
     expected_effects: str         # 기대 효과
+    parameters: list[ModelParameter] = Field(default_factory=list)  # 튜닝 파라미터 스키마
 
 
 class SegmentResponse(BaseModel):
@@ -169,6 +187,7 @@ class DetectModelInfo(BaseModel):
     features: str                 # 특징
     use_cases: str                # 어떤 때 사용
     expected_effects: str         # 기대 효과
+    parameters: list[ModelParameter] = Field(default_factory=list)  # 튜닝 파라미터 스키마
 
 
 class DetectResponse(BaseModel):
