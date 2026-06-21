@@ -52,6 +52,16 @@ echo "[run_all] ───────── 모델 가용성 ──────�
 chk "SAM2 / SAM2Refiner(룰)  [sam2, sam2_refiner]" "$SAM2_CHECKPOINT"
 chk "SAM2Refiner(딥러닝)     [sam2_refiner_dl]" "${SAMREFINER_SAM_CHECKPOINT:-}"
 chk "EfficientAD 검출        [efficient_ad]" "${EFFICIENTAD_MODEL_PATH:-}"
+# EfficientAD 경로가 비었거나 파일이 없으면, 실제 존재하는 .pt 후보를 알려준다.
+if [[ -z "${EFFICIENTAD_MODEL_PATH:-}" || ! -f "${EFFICIENTAD_MODEL_PATH:-}" ]]; then
+  cands="$(ls -1 "$BK"/models/*.pt "$BK"/checkpoints/*.pt 2>/dev/null || true)"
+  if [[ -n "$cands" ]]; then
+    echo "[run_all]   ↳ 발견된 .pt 후보 — 이 중 하나를 .env 의 EFFICIENTAD_MODEL_PATH 에 지정하세요:"
+    while IFS= read -r f; do echo "[run_all]       $f"; done <<< "$cands"
+  else
+    echo "[run_all]   ↳ backend/models, backend/checkpoints 에 .pt 가 없습니다 → 먼저 학습(scripts.train_efficientad)하세요."
+  fi
+fi
 echo "[run_all] ────────────────────────────────"
 echo "[run_all] 프런트는 별도 터미널에서: cd frontend && npm run dev"
 echo "[run_all] 확인: curl -s http://localhost:8000/api/segment/models | python3 -m json.tool"
