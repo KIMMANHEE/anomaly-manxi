@@ -313,9 +313,14 @@ ROI를 확정하고 **"확정 & 검사"** 를 누르면 선택된 검출 엔진�
 - **실행(GPU PC)**: 산출물 경로만 지정하면 된다. 가용성은 `GET /api/detect/models`의 `efficient_ad`가 `available:true`.
 
 ```bash
-export EFFICIENTAD_MODEL_PATH=$(pwd)/checkpoints/efficientad_model.pt
+export EFFICIENTAD_MODEL_PATH=$(pwd)/models/battery_tab.pt   # train_efficientad --out 로 만든 .pt(품목별)
 export EFFICIENTAD_DEVICE=cuda          # 선택(기본: cuda 가능 시 cuda)
 ```
+
+> **EfficientAD가 안 켜질 때** (`available:false` / 콘솔 `✗`): ① `EFFICIENTAD_MODEL_PATH`가 **실제 `.pt` 파일**
+> (디렉터리 아님)을 가리키는지 — 학습 산출물은 보통 `backend/models/<품목>.pt`, ② 그 venv에 `torch`+`anomalib`
+> 설치됐는지, ③ `curl -s localhost:8000/api/settings`로 **현재 적용 값** 확인(전에 ⚙ UI에서 다른 값/빈 값을 적용했다면
+> `runtime_settings.json`이 `.env`보다 우선), ④ `curl -s localhost:8000/api/detect/models`로 `efficient_ad` 상태 확인.
 
 > 위 환경변수는 아래 **모델 파라미터 컨트롤 패널의 "재로딩 설정"** 에서 UI로도 바꿀 수 있다(env 없이 모델 교체).
 
@@ -441,10 +446,10 @@ npm run dev          # http://localhost:5173 (백엔드 8000으로 프록시)
   ```
 - **EfficientAD 결함 검출** — 품목 정상 이미지로 모델을 학습한 뒤 경로를 지정:
   ```bash
-  # 1) 품목 학습(enrollment) → model.pt
-  python -m scripts.train_efficientad --normal-dir <정상이미지폴더> --out checkpoints/efficientad_model.pt
-  # 2) 추론에 사용
-  export EFFICIENTAD_MODEL_PATH=$(pwd)/checkpoints/efficientad_model.pt
+  # 1) 품목 학습(enrollment) → models/<품목>.pt
+  python -m scripts.train_efficientad --normal-dir <정상이미지폴더> --out models/battery_tab.pt
+  # 2) 추론에 사용(실제 .pt 파일 경로 — 디렉터리 아님)
+  export EFFICIENTAD_MODEL_PATH=$(pwd)/models/battery_tab.pt
   export EFFICIENTAD_DEVICE=cuda               # 선택(기본 자동)
   ```
   > 위 체크포인트·디바이스 env는 **⚙ 파라미터 → 재로딩 설정**에서 UI로도 바꿀 수 있습니다(env 없이 모델 교체).
