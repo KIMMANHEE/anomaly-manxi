@@ -33,3 +33,6 @@ backend/checkpoints/
 
 # 런타임 재로딩 설정(체크포인트·디바이스 등) — 환경마다 다르므로 커밋 제외
 backend/runtime_settings.json
+
+# 전체 기능 런처 설정(체크포인트 경로) — 환경마다 다름. .env.example 만 커밋
+backend/.env

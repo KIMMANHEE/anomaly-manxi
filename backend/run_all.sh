@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# 전체 기능 한 번에 켜는 백엔드 런처.
+#   사용: backend/.env 에 체크포인트 경로를 적어두고  ->  backend/ 에서  ./run_all.sh
+# - .venv-gpu(Python 3.12) 활성화
+# - backend/.env 로드(있으면) → SAM2 / SAM2Refiner(룰·딥러닝) / EfficientAD env 일괄 설정
+# - 각 모델 가용성(체크포인트/모델 파일 존재)을 콘솔에 출력
+# - uvicorn 실행 (포트 8000). 프런트는 별도 터미널: cd frontend && npm run dev
+# 사전 설치(최초 1회)는 README "SAM2 실제 사용 (GPU PC)" + "결함 검출 — EfficientAD" 참고.
+set -euo pipefail
+
+cd "$(dirname "$0")"
+BK="$(pwd)"
+
+VENV=".venv-gpu"
+if [[ ! -f "$VENV/bin/activate" ]]; then
+  echo "[run_all] $VENV 가 없습니다. README의 'SAM2 실제 사용 (GPU PC) > A' 를 먼저 진행하세요." >&2
+  exit 1
+fi
+# shellcheck disable=SC1091
+source "$VENV/bin/activate"
+
+# backend/.env 로드(있으면). KEY=값 라인을 모두 export.
+if [[ -f .env ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  . ./.env
+  set +a
+  echo "[run_all] .env 로드됨"
+else
+  echo "[run_all] .env 없음 → 기본값/현재 env 사용 ('.env.example' 복사해 경로를 채우면 편함)"
+fi
+
+# 기본값(이미 export/.env 로 설정돼 있으면 그 값 유지)
+export SAM2_CHECKPOINT="${SAM2_CHECKPOINT:-$BK/checkpoints/sam2.1_hiera_large.pt}"
+export SAM2_MODEL_CFG="${SAM2_MODEL_CFG:-configs/sam2.1/sam2.1_hiera_l.yaml}"
+export SAMREFINER_MODEL_TYPE="${SAMREFINER_MODEL_TYPE:-vit_h}"
+# SAMRefiner 클론이 있으면 import 경로 추가('from sam_refiner import sam_refiner')
+if [[ -d "$BK/samrefiner" ]]; then
+  export PYTHONPATH="$BK/samrefiner:${PYTHONPATH:-}"
+fi
+
+# 가용성 점검: 파일 존재 여부로 각 모델 on/off 출력
+chk() {  # $1=설명  $2=경로(빈값 가능)
+  if [[ -n "${2:-}" && -f "${2}" ]]; then
+    echo "[run_all] ✓ $1"
+    echo "            $2"
+  else
+    echo "[run_all] ✗ $1 → 미설치/폴백  (${2:-<미설정>})"
+  fi
+}
+echo "[run_all] ───────── 모델 가용성 ─────────"
+chk "SAM2 / SAM2Refiner(룰)  [sam2, sam2_refiner]" "$SAM2_CHECKPOINT"
+chk "SAM2Refiner(딥러닝)     [sam2_refiner_dl]" "${SAMREFINER_SAM_CHECKPOINT:-}"
+chk "EfficientAD 검출        [efficient_ad]" "${EFFICIENTAD_MODEL_PATH:-}"
+echo "[run_all] ────────────────────────────────"
+echo "[run_all] 프런트는 별도 터미널에서: cd frontend && npm run dev"
+echo "[run_all] 확인: curl -s http://localhost:8000/api/segment/models | python3 -m json.tool"
+
+exec uvicorn app.main:app --reload --port 8000
