@@ -104,6 +104,30 @@ export async function postSegment(
   return r.json();
 }
 
+export interface SettingsResponse {
+  values: Record<string, string | null>;
+  segment_models: SegmentModelInfo[];
+  detect_models: DetectModelInfo[];
+}
+
+export async function getSettings(): Promise<SettingsResponse> {
+  const r = await fetch("/api/settings");
+  if (!r.ok) throw new Error(`settings 조회 실패: ${r.status}`);
+  return r.json();
+}
+
+export async function postSettings(
+  values: Record<string, string>,
+): Promise<SettingsResponse> {
+  const r = await fetch("/api/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ values }),
+  });
+  if (!r.ok) throw new Error(`settings 적용 실패: ${r.status}`);
+  return r.json();
+}
+
 export async function getDetectModels(): Promise<DetectModelInfo[]> {
   const r = await fetch("/api/detect/models");
   if (!r.ok) throw new Error(`detect/models 실패: ${r.status}`);

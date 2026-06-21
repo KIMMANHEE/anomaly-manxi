@@ -27,6 +27,8 @@ import tempfile
 import numpy as np
 from PIL import Image
 
+from app.services import runtime_settings
+
 logger = logging.getLogger(__name__)
 
 # (ckpt, model_type, device) → SAM v1 모델. 매 요청 재로딩 방지 캐시.
@@ -41,7 +43,7 @@ def samrefiner_available() -> bool:
         return False
     if importlib.util.find_spec("sam_refiner") is None:
         return False
-    ckpt = os.environ.get("SAMREFINER_SAM_CHECKPOINT")
+    ckpt = runtime_settings.get("SAMREFINER_SAM_CHECKPOINT")
     return bool(ckpt and os.path.isfile(ckpt))
 
 
@@ -90,13 +92,14 @@ def run_samrefiner(
     import torch
     from sam_refiner import sam_refiner
 
-    ckpt = os.environ["SAMREFINER_SAM_CHECKPOINT"]
-    model_type = os.environ.get("SAMREFINER_MODEL_TYPE", "vit_h")
-    device = os.environ.get(
-        "SAMREFINER_DEVICE",
-        os.environ.get("SAM2_DEVICE", "cuda" if torch.cuda.is_available() else "cpu"),
+    ckpt = runtime_settings.get("SAMREFINER_SAM_CHECKPOINT")
+    model_type = runtime_settings.get("SAMREFINER_MODEL_TYPE") or "vit_h"
+    device = (
+        runtime_settings.get("SAMREFINER_DEVICE")
+        or runtime_settings.get("SAM2_DEVICE")
+        or ("cuda" if torch.cuda.is_available() else "cpu")
     )
-    use_hq = os.environ.get("SAMREFINER_USE_HQ", "") in ("1", "true", "True")
+    use_hq = (runtime_settings.get("SAMREFINER_USE_HQ") or "") in ("1", "true", "True")
     sam = _get_sam_model(ckpt, model_type, device)
 
     coarse = [np.ascontiguousarray(m.astype(np.uint8)) for m in init_masks]

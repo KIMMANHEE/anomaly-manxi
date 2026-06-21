@@ -619,3 +619,15 @@ body {
   font-size: 10px;
   font-style: italic;
 }
+.param-text-wide {
+  width: 220px;
+}
+.param-warn {
+  color: #fbbf24;
+  font-weight: normal;
+}
+.param-status {
+  color: #7dd3fc;
+  font-size: 10px;
+  padding-top: 2px;
+}

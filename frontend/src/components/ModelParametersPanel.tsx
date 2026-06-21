@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { getSettings, postSettings } from "../lib/api";
 import { useAppStore } from "../store/useAppStore";
 import type { ModelParameter } from "../types";
 
@@ -141,6 +143,142 @@ function ParamSection({
   );
 }
 
+/** 재로딩 파라미터(문자열 값)용 컨트롤. select/checkbox/text. */
+function ReloadControl({
+  p,
+  value,
+  disabled,
+  onChange,
+}: {
+  p: ModelParameter;
+  value: string;
+  disabled: boolean;
+  onChange: (v: string) => void;
+}) {
+  if (p.type === "checkbox") {
+    const checked = ["1", "true", "True"].includes(value);
+    return (
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked ? "1" : "")}
+      />
+    );
+  }
+  if (p.type === "select") {
+    return (
+      <select
+        className="model-select"
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {p.options.map((o) => (
+          <option key={String(o.value)} value={String(o.value)}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    );
+  }
+  return (
+    <input
+      type="text"
+      className="param-text param-text-wide"
+      value={value}
+      disabled={disabled}
+      placeholder="(env 기본)"
+      onChange={(e) => onChange(e.target.value)}
+    />
+  );
+}
+
+/** 재로딩 설정 섹션 — 서버에 저장·재적재(전역). 선택 모델에 reload 항목이 없으면 숨김. */
+function ReloadSettings() {
+  const availableModels = useAppStore((s) => s.availableModels);
+  const availableDetectModels = useAppStore((s) => s.availableDetectModels);
+  const segModel = useAppStore((s) => s.segModel);
+  const detectModel = useAppStore((s) => s.detectModel);
+  const setAvailableModels = useAppStore((s) => s.setAvailableModels);
+  const setAvailableDetectModels = useAppStore((s) => s.setAvailableDetectModels);
+
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [loaded, setLoaded] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [status, setStatus] = useState("");
+
+  useEffect(() => {
+    getSettings()
+      .then((s) => {
+        const d: Record<string, string> = {};
+        for (const [k, v] of Object.entries(s.values)) d[k] = v ?? "";
+        setDraft(d);
+      })
+      .catch(() => {
+        /* 설정 조회 실패는 무시(빈 값) */
+      })
+      .finally(() => setLoaded(true));
+  }, []);
+
+  const seg = availableModels.find((m) => m.id === segModel);
+  const det = availableDetectModels.find((m) => m.id === detectModel);
+  const seen = new Set<string>();
+  const params = [...(seg?.parameters ?? []), ...(det?.parameters ?? [])].filter(
+    (p) => p.scope === "reload" && !seen.has(p.id) && seen.add(p.id),
+  );
+  if (params.length === 0) return null;
+
+  const apply = async () => {
+    setApplying(true);
+    setStatus("");
+    try {
+      const resp = await postSettings(draft);
+      setAvailableModels(resp.segment_models);
+      setAvailableDetectModels(resp.detect_models);
+      const d: Record<string, string> = {};
+      for (const [k, v] of Object.entries(resp.values)) d[k] = v ?? "";
+      setDraft(d);
+      setStatus("적용됨 — 다음 분할/검사부터 새 설정으로 재적재됩니다.");
+    } catch (e) {
+      setStatus(`적용 실패: ${(e as Error).message}`);
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  return (
+    <div className="param-section">
+      <div className="param-section-head">
+        <span className="param-section-title">
+          재로딩 설정 <span className="param-warn">(적용 시 모델 재적재 · 전역)</span>
+        </span>
+        <button className="tool" disabled={applying || !loaded} onClick={apply}>
+          적용(재적재)
+        </button>
+      </div>
+      {params.map((p) => (
+        <div className="param-row" key={p.id}>
+          <div className="param-head">
+            <span className="param-label">{p.label}</span>
+            <ReloadControl
+              p={p}
+              value={draft[p.id] ?? ""}
+              disabled={applying}
+              onChange={(v) => setDraft((s) => ({ ...s, [p.id]: v }))}
+            />
+          </div>
+          <div className="param-meta">
+            <span className="param-desc">{p.description}</span>
+            {p.effect && <span className="param-effect">{p.effect}</span>}
+          </div>
+        </div>
+      ))}
+      {status && <div className="param-status">{status}</div>}
+    </div>
+  );
+}
+
 /** 선택된 분할/검출 모델의 라이브 파라미터를 보여주고 조정하는 패널. */
 export default function ModelParametersPanel() {
   const busy = useAppStore((s) => s.busy);
@@ -183,8 +321,9 @@ export default function ModelParametersPanel() {
         onChange={(k, v) => setDetectParam(detectModel, k, v)}
         onReset={() => resetDetectParams(detectModel)}
       />
+      <ReloadSettings />
       <div className="params-hint">
-        값은 다음 분할/검사부터 적용됩니다. (모델별로 저장)
+        라이브 값은 다음 분할/검사부터 적용됩니다(모델별 저장). 재로딩 설정은 "적용" 시 전역 반영됩니다.
       </div>
     </div>
   );

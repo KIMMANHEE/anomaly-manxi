@@ -39,6 +39,7 @@ from app.services.detection.base import DetectionModel
 from app.services.detection.heatmap import encode_heatmap
 from app.services.measurements import measure_mask
 from app.services.model_params import pget
+from app.services import runtime_settings
 # ROI 마스크는 mock과 동일 유틸 재사용(중복 구현 방지)
 from app.services.mock_detection import _roi_mask
 
@@ -54,12 +55,12 @@ def efficientad_available() -> bool:
         return False
     if importlib.util.find_spec("anomalib") is None:
         return False
-    path = os.environ.get("EFFICIENTAD_MODEL_PATH")
+    path = runtime_settings.get("EFFICIENTAD_MODEL_PATH")
     return bool(path and os.path.isfile(path))
 
 
 def _device() -> str:
-    dev = os.environ.get("EFFICIENTAD_DEVICE")
+    dev = runtime_settings.get("EFFICIENTAD_DEVICE")
     if dev:
         return dev
     try:
@@ -198,6 +199,25 @@ class EfficientAdDetection(DetectionModel):
                 description="이보다 작은 연결요소(픽셀 수)는 잡음으로 버린다.",
                 effect="↑ 작은 점결함 무시(잡음↓) / ↓ 미세 결함도 보고.",
             ),
+            ModelParameter(
+                id="EFFICIENTAD_MODEL_PATH", label="모델 경로", type="text",
+                scope="reload", group="EfficientAD(재로딩)",
+                default=runtime_settings.get("EFFICIENTAD_MODEL_PATH") or "",
+                description="anomalib로 export한 torch 산출물(model.pt) 경로. 품목별 학습 결과.",
+                effect="다른 품목/버전 모델로 교체. 잘못된 경로면 검출이 mock으로 폴백.",
+            ),
+            ModelParameter(
+                id="EFFICIENTAD_DEVICE", label="디바이스", type="select",
+                scope="reload", group="EfficientAD(재로딩)",
+                default=runtime_settings.get("EFFICIENTAD_DEVICE") or "",
+                options=[
+                    {"label": "자동(기본)", "value": ""},
+                    {"label": "cuda", "value": "cuda"},
+                    {"label": "cpu", "value": "cpu"},
+                ],
+                description="추론 디바이스(빈 값=자동: cuda 가능 시 cuda).",
+                effect="cuda=빠름(VRAM 필요) / cpu=느리지만 GPU 불필요.",
+            ),
         ]
 
     def detect(
@@ -206,7 +226,7 @@ class EfficientAdDetection(DetectionModel):
         rgb = image.convert("RGB")
         w, h = rgb.size
 
-        path = os.environ["EFFICIENTAD_MODEL_PATH"]
+        path = runtime_settings.get("EFFICIENTAD_MODEL_PATH")
         inferencer = _get_inferencer(path, _device())
         predictions = _predict(inferencer, rgb)
 

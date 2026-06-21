@@ -16,6 +16,7 @@ from PIL import Image
 from app.schemas import ModelParameter, SegmentRegion
 from app.services.measurements import mask_to_polygon, refine_mask_edges
 from app.services.model_params import pget
+from app.services import runtime_settings
 from app.services.segmentation.base import SegmentationModel
 from app.services.segmentation.sam2_model import (
     _segment_from_polygon,
@@ -46,6 +47,44 @@ def _samrefiner_param_specs() -> list[ModelParameter]:
             default=4.0, min=0.5, max=10.0, step=0.1,
             description="측지선 거리 감마 계수.",
             effect="↑ 에지 대비에 민감(날카로운 경계) / ↓ 부드러운 경계.",
+        ),
+        ModelParameter(
+            id="SAMREFINER_SAM_CHECKPOINT", label="SAM v1 체크포인트", type="text",
+            scope="reload", group="SAMRefiner(재로딩)",
+            default=runtime_settings.get("SAMREFINER_SAM_CHECKPOINT") or "",
+            description="SAM v1 체크포인트(.pth) 경로(예: sam_vit_h_4b8939.pth).",
+            effect="없으면 딥러닝 정밀화 불가 → 룰베이스로 폴백.",
+        ),
+        ModelParameter(
+            id="SAMREFINER_MODEL_TYPE", label="SAM 타입", type="select",
+            scope="reload", group="SAMRefiner(재로딩)",
+            default=runtime_settings.get("SAMREFINER_MODEL_TYPE") or "vit_h",
+            options=[
+                {"label": "vit_h", "value": "vit_h"},
+                {"label": "vit_l", "value": "vit_l"},
+                {"label": "vit_b", "value": "vit_b"},
+            ],
+            description="SAM v1 백본(체크포인트와 일치해야 함).",
+            effect="vit_h=정확·무거움 / vit_b=가벼움·메모리↓.",
+        ),
+        ModelParameter(
+            id="SAMREFINER_DEVICE", label="디바이스", type="select",
+            scope="reload", group="SAMRefiner(재로딩)",
+            default=runtime_settings.get("SAMREFINER_DEVICE") or "",
+            options=[
+                {"label": "자동(SAM2 따름)", "value": ""},
+                {"label": "cuda", "value": "cuda"},
+                {"label": "cpu", "value": "cpu"},
+            ],
+            description="추론 디바이스(빈 값=SAM2_DEVICE 또는 자동).",
+            effect="cuda=빠름(VRAM 필요) / cpu=느림.",
+        ),
+        ModelParameter(
+            id="SAMREFINER_USE_HQ", label="HQ-SAM 사용", type="checkbox",
+            scope="reload", group="SAMRefiner(재로딩)",
+            default=(runtime_settings.get("SAMREFINER_USE_HQ") or "") in ("1", "true", "True"),
+            description="HQ-SAM 변형 사용(timm==0.6.13 필요).",
+            effect="경계 품질↑ 가능하나 의존성·메모리 요구↑.",
         ),
     ]
 

@@ -21,6 +21,7 @@ from PIL import Image
 from app.schemas import ModelParameter, Point, SegmentRegion
 from app.services.measurements import mask_to_polygon
 from app.services.model_params import pget
+from app.services import runtime_settings
 from app.services.segmentation.base import PALETTE, SegmentationModel
 
 # SAM2 자동 마스크 생성기 노브의 라이브 오버라이드 키 → (cast, SAM2 라이브러리 기본값)
@@ -65,6 +66,32 @@ def sam2_param_specs() -> list[ModelParameter]:
             description="이보다 작은 분할 영역/구멍 제거(0=끔).",
             effect="↑ 작은 잡티 제거 / ↓ 작은 구조도 유지.",
         ),
+        ModelParameter(
+            id="SAM2_CHECKPOINT", label="체크포인트 경로", type="text",
+            scope="reload", group="SAM2(재로딩)",
+            default=runtime_settings.get("SAM2_CHECKPOINT") or "",
+            description="SAM2 체크포인트(.pt) 경로(필수).",
+            effect="다른 SAM2 가중치로 교체. 잘못되면 분할이 mock으로 폴백.",
+        ),
+        ModelParameter(
+            id="SAM2_MODEL_CFG", label="모델 CFG", type="text",
+            scope="reload", group="SAM2(재로딩)",
+            default=runtime_settings.get("SAM2_MODEL_CFG") or "",
+            description=f"모델 config(빈 값=기본 {_DEFAULT_CFG}).",
+            effect="백본/구성 변경(체크포인트와 호환되어야 함).",
+        ),
+        ModelParameter(
+            id="SAM2_DEVICE", label="디바이스", type="select",
+            scope="reload", group="SAM2(재로딩)",
+            default=runtime_settings.get("SAM2_DEVICE") or "",
+            options=[
+                {"label": "자동(기본)", "value": ""},
+                {"label": "cuda", "value": "cuda"},
+                {"label": "cpu", "value": "cpu"},
+            ],
+            description="추론 디바이스(빈 값=자동).",
+            effect="cuda=빠름(VRAM 필요) / cpu=느리지만 GPU 불필요.",
+        ),
     ]
 
 _DEFAULT_CFG = "configs/sam2.1/sam2.1_hiera_l.yaml"
@@ -95,7 +122,7 @@ def sam2_available() -> bool:
         return False
     if importlib.util.find_spec("sam2") is None:
         return False
-    ckpt = os.environ.get("SAM2_CHECKPOINT")
+    ckpt = runtime_settings.get("SAM2_CHECKPOINT")
     return bool(ckpt and os.path.isfile(ckpt))
 
 
@@ -114,10 +141,10 @@ def generate_sam2_masks(image: Image.Image, max_regions: int, params: dict | Non
     import numpy as np
     import torch
 
-    ckpt = os.environ["SAM2_CHECKPOINT"]
-    cfg = os.environ.get("SAM2_MODEL_CFG", _DEFAULT_CFG)
-    device = os.environ.get(
-        "SAM2_DEVICE", "cuda" if torch.cuda.is_available() else "cpu"
+    ckpt = runtime_settings.get("SAM2_CHECKPOINT")
+    cfg = runtime_settings.get("SAM2_MODEL_CFG") or _DEFAULT_CFG
+    device = runtime_settings.get("SAM2_DEVICE") or (
+        "cuda" if torch.cuda.is_available() else "cpu"
     )
     # 라이브 오버라이드: mask-gen 노브(params에 있는 것만 전달, 없으면 SAM2 기본값)
     gen_kwargs = {}
