@@ -169,6 +169,25 @@ def test_detect_models_list():
     assert next(m for m in models if m["id"] == "mock")["available"] is True
 
 
+def test_models_expose_parameter_schema():
+    seg = client.get("/api/segment/models").json()
+    sam2 = next(m for m in seg if m["id"] == "sam2")
+    assert any(p["id"] == "pred_iou_thresh" for p in sam2["parameters"])
+    det = client.get("/api/detect/models").json()
+    eff = next(m for m in det if m["id"] == "efficient_ad")
+    ids = {p["id"] for p in eff["parameters"]}
+    assert {"threshold", "min_component_size"}.issubset(ids)
+
+
+def test_detect_accepts_params_field():
+    roi = {"shape": "rect", "x": 50, "y": 50, "width": 150, "height": 150}
+    files = {"image": ("test.png", _png_bytes(), "image/png")}
+    data = {"roi": json.dumps(roi), "model": "mock", "params": json.dumps({"threshold": 0.3})}
+    r = client.post("/api/detect", files=files, data=data)
+    assert r.status_code == 200
+    assert r.json()["heatmap_data_url"].startswith("data:image/png;base64,")
+
+
 def test_detect_falls_back_to_mock_in_dev():
     roi = {"shape": "rect", "x": 50, "y": 50, "width": 150, "height": 150}
     files = {"image": ("test.png", _png_bytes(), "image/png")}

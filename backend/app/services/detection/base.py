@@ -13,7 +13,7 @@ from abc import ABC, abstractmethod
 
 from PIL import Image
 
-from app.schemas import DetectModelInfo, DetectResponse, Roi
+from app.schemas import DetectModelInfo, DetectResponse, ModelParameter, Roi
 
 
 class DetectionModel(ABC):
@@ -32,12 +32,18 @@ class DetectionModel(ABC):
         """현재 환경에서 추론 가능한지(의존성/체크포인트 설치 여부)."""
 
     @abstractmethod
-    def detect(self, image: Image.Image, roi: Roi) -> DetectResponse:
-        """이미지에서 결함을 검출. ROI는 측정·보고 범위로 사용한다.
+    def detect(
+        self, image: Image.Image, roi: Roi, params: dict | None = None
+    ) -> DetectResponse:
+        """이미지에서 결함을 검출. ROI는 측정·보고 범위, params=라이브 튜닝 오버라이드.
 
         반환 `DetectResponse`의 `note`/`model`/`model_label`/`fallback`은 오케스트레이터
         (`run_detection`)가 채우므로 여기서는 비워 둬도 된다.
         """
+
+    def parameters(self) -> list[ModelParameter]:
+        """이 모델의 튜닝 파라미터 스키마(없으면 빈 리스트)."""
+        return []
 
     def info(self) -> DetectModelInfo:
         return DetectModelInfo(
@@ -48,4 +54,5 @@ class DetectionModel(ABC):
             features=self.features,
             use_cases=self.use_cases,
             expected_effects=self.expected_effects,
+            parameters=self.parameters(),
         )

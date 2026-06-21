@@ -31,13 +31,16 @@ __all__ = [
 
 
 def run_segmentation(
-    image: Image.Image, model_id: str | None, max_regions: int = 10
+    image: Image.Image,
+    model_id: str | None,
+    max_regions: int = 10,
+    params: dict | None = None,
 ) -> SegmentResponse:
-    """선택 모델로 분할. unavailable이면 mock fallback."""
+    """선택 모델로 분할. unavailable이면 mock fallback. params=라이브 튜닝 오버라이드."""
     model = get_model(model_id)
     if model.is_available():
         try:
-            segments = model.segment(image, max_regions)
+            segments = model.segment(image, max_regions, params)
         except Exception as exc:  # 추론 실패 → mock fallback + 원인 표면화
             logger.exception("%s 분할 실패", model.id)
             return _mock_fallback(

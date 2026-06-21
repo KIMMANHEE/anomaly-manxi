@@ -102,7 +102,12 @@ def _largest_component(mask: np.ndarray) -> np.ndarray:
     return labels == keep
 
 
-def refine_mask_edges(mask: np.ndarray, guide_rgb: np.ndarray) -> np.ndarray:
+def refine_mask_edges(
+    mask: np.ndarray,
+    guide_rgb: np.ndarray,
+    radius: int | None = None,
+    eps: float | None = None,
+) -> np.ndarray:
     """SAM2 마스크 경계를 원본 이미지 에지에 스냅하는 룰베이스 정밀화.
 
     SAM2 마스크 디코더는 256×256에서 보간되어 고해상도 경계가 뭉개진다. 가이디드 필터로
@@ -123,14 +128,16 @@ def refine_mask_edges(mask: np.ndarray, guide_rgb: np.ndarray) -> np.ndarray:
     except Exception:
         return m  # cv2 미설치(개발 컨테이너) → 정밀화 생략
 
-    try:
-        radius = int(os.environ.get("SAM2REFINER_GUIDED_RADIUS", 8))
-    except ValueError:
-        radius = 8
-    try:
-        eps = float(os.environ.get("SAM2REFINER_GUIDED_EPS", 1e-3))
-    except ValueError:
-        eps = 1e-3
+    if radius is None:
+        try:
+            radius = int(os.environ.get("SAM2REFINER_GUIDED_RADIUS", 8))
+        except ValueError:
+            radius = 8
+    if eps is None:
+        try:
+            eps = float(os.environ.get("SAM2REFINER_GUIDED_EPS", 1e-3))
+        except ValueError:
+            eps = 1e-3
 
     mask_f = m.astype(np.float32)
     ximgproc = getattr(cv2, "ximgproc", None)

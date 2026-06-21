@@ -13,15 +13,41 @@ import logging
 
 from PIL import Image
 
-from app.schemas import SegmentRegion
+from app.schemas import ModelParameter, SegmentRegion
 from app.services.measurements import mask_to_polygon, refine_mask_edges
+from app.services.model_params import pget
 from app.services.segmentation.base import SegmentationModel
 from app.services.segmentation.sam2_model import (
     _segment_from_polygon,
     generate_sam2_masks,
     sam2_available,
+    sam2_param_specs,
 )
+from app.services.segmentation.sam2refiner_model import guided_param_specs
 from app.services.segmentation.samrefiner import run_samrefiner, samrefiner_available
+
+
+def _samrefiner_param_specs() -> list[ModelParameter]:
+    return [
+        ModelParameter(
+            id="iters", label="정밀화 반복", group="정밀화(딥러닝)",
+            default=5, min=1, max=20, step=1,
+            description="SAMRefiner 정밀화 반복 횟수.",
+            effect="↑ 경계 더 정교하나 느림 / ↓ 빠르나 덜 다듬어짐.",
+        ),
+        ModelParameter(
+            id="strength", label="정밀화 강도", group="정밀화(딥러닝)",
+            default=30, min=1, max=100, step=1,
+            description="측지선 가이드 정밀화 강도.",
+            effect="↑ 원본 에지로 강하게 끌어당김(과교정 위험) / ↓ 보수적.",
+        ),
+        ModelParameter(
+            id="gamma", label="측지선 감마", group="정밀화(딥러닝)",
+            default=4.0, min=0.5, max=10.0, step=0.1,
+            description="측지선 거리 감마 계수.",
+            effect="↑ 에지 대비에 민감(날카로운 경계) / ↓ 부드러운 경계.",
+        ),
+    ]
 
 logger = logging.getLogger(__name__)
 
@@ -90,25 +116,39 @@ class SAM2RefinerDLSegmentation(SegmentationModel):
         # 딥러닝이 실제로 적용됐을 때만 룰베이스 대비 IoU 비교를 채팅에 함께 보여준다.
         return self._last_comparison
 
-    def segment(self, image: Image.Image, max_regions: int) -> list[SegmentRegion]:
+    def parameters(self) -> list[ModelParameter]:
+        # SAM2 분할 + 딥러닝 정밀화 + (폴백 시) 룰베이스 가이디드 노브.
+        return sam2_param_specs() + _samrefiner_param_specs() + guided_param_specs()
+
+    def segment(
+        self, image: Image.Image, max_regions: int, params: dict | None = None
+    ) -> list[SegmentRegion]:
         import numpy as np
 
-        masks, infer_arr, inv, orig_w, orig_h = generate_sam2_masks(image, max_regions)
+        masks, infer_arr, inv, orig_w, orig_h = generate_sam2_masks(
+            image, max_regions, params
+        )
         init = [np.asarray(m["segmentation"], dtype=bool) for m in masks]
+
+        iters = pget(params, "iters", None, int)
+        strength = pget(params, "strength", None, int)
+        gamma = pget(params, "gamma", None, float)
+        radius = pget(params, "guided_radius", None, int)
+        eps = pget(params, "guided_eps", None, float)
 
         self._last_comparison = None
         if samrefiner_available():
             try:
-                refined = run_samrefiner(infer_arr, init)
+                refined = run_samrefiner(infer_arr, init, iters, strength, gamma)
                 self._last_refinement = "SAMRefiner 딥러닝 정밀화 적용"
                 self._last_comparison = _compare_lanes(init, refined, infer_arr)
             except Exception:  # 딥러닝 정밀화 실패 → 룰베이스 폴백(원인은 로그)
                 logger.exception("SAMRefiner 정밀화 실패 → 룰베이스 폴백")
-                refined = [refine_mask_edges(m, infer_arr) for m in init]
+                refined = [refine_mask_edges(m, infer_arr, radius, eps) for m in init]
                 self._last_refinement = "SAMRefiner 런타임 오류 → 룰베이스 정밀화로 폴백(서버 로그 참조)"
         else:
             logger.warning("SAMRefiner 미설치 → 룰베이스 정밀화로 폴백(sam2_refiner_dl)")
-            refined = [refine_mask_edges(m, infer_arr) for m in init]
+            refined = [refine_mask_edges(m, infer_arr, radius, eps) for m in init]
             self._last_refinement = "SAMRefiner 미설치 → 룰베이스 정밀화로 폴백"
 
         segments: list[SegmentRegion] = []

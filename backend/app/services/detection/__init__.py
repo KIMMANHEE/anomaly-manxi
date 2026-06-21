@@ -29,13 +29,16 @@ __all__ = [
 
 
 def run_detection(
-    image: Image.Image, roi: Roi, model_id: str | None = None
+    image: Image.Image,
+    roi: Roi,
+    model_id: str | None = None,
+    params: dict | None = None,
 ) -> DetectResponse:
-    """선택 모델로 검출. unavailable이거나 추론 실패면 mock fallback."""
+    """선택 모델로 검출. unavailable/추론 실패면 mock fallback. params=라이브 튜닝 오버라이드."""
     model = get_model(model_id)
     if model.is_available():
         try:
-            resp = model.detect(image, roi)
+            resp = model.detect(image, roi, params)
         except Exception as exc:  # 추론 실패 → mock fallback + 원인 표면화
             logger.exception("%s 검출 실패", model.id)
             return _mock_fallback(image, roi, model.label, f"{model.label} 오류: {exc}")

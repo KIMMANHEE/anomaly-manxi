@@ -27,10 +27,18 @@ import os
 import numpy as np
 from PIL import Image
 
-from app.schemas import Defect, DefectMeasurements, DetectResponse, Point, Roi
+from app.schemas import (
+    Defect,
+    DefectMeasurements,
+    DetectResponse,
+    ModelParameter,
+    Point,
+    Roi,
+)
 from app.services.detection.base import DetectionModel
 from app.services.detection.heatmap import encode_heatmap
 from app.services.measurements import measure_mask
+from app.services.model_params import pget
 # ROI 마스크는 mock과 동일 유틸 재사용(중복 구현 방지)
 from app.services.mock_detection import _roi_mask
 
@@ -176,7 +184,25 @@ class EfficientAdDetection(DetectionModel):
     def is_available(self) -> bool:
         return efficientad_available()
 
-    def detect(self, image: Image.Image, roi: Roi) -> DetectResponse:
+    def parameters(self) -> list[ModelParameter]:
+        return [
+            ModelParameter(
+                id="threshold", label="이상맵 임계", group="EfficientAD",
+                default=0.5, min=0.0, max=1.0, step=0.01,
+                description="pred_mask가 없을 때만 쓰는 폴백 임계(정규화 이상맵 0~1).",
+                effect="↑ 확실한 결함만 검출(놓침↑) / ↓ 더 민감(오탐↑).",
+            ),
+            ModelParameter(
+                id="min_component_size", label="최소 결함 크기", group="EfficientAD",
+                unit="px", default=4, min=0, max=500, step=1,
+                description="이보다 작은 연결요소(픽셀 수)는 잡음으로 버린다.",
+                effect="↑ 작은 점결함 무시(잡음↓) / ↓ 미세 결함도 보고.",
+            ),
+        ]
+
+    def detect(
+        self, image: Image.Image, roi: Roi, params: dict | None = None
+    ) -> DetectResponse:
         rgb = image.convert("RGB")
         w, h = rgb.size
 
@@ -192,7 +218,8 @@ class EfficientAdDetection(DetectionModel):
             anomaly_mask = pmask
         elif amap is not None:
             disp = _normalize_for_display(amap)
-            thr = float(os.environ.get("EFFICIENTAD_THRESHOLD", "0.5"))
+            env_thr = float(os.environ.get("EFFICIENTAD_THRESHOLD", "0.5"))
+            thr = pget(params, "threshold", env_thr, float)  # 라이브 오버라이드
             anomaly_mask = disp >= thr
             logger.warning(
                 "EfficientAD pred_mask 없음 → anomaly_map min-max 임계(%.2f)로 폴백", thr
@@ -206,7 +233,8 @@ class EfficientAdDetection(DetectionModel):
         # 표시·신뢰도용 점수맵(0~1). anomaly_map 있으면 그걸, 없으면 마스크 자체.
         disp = _normalize_for_display(amap) if amap is not None else anomaly_mask.astype(float)
 
-        defects = self._measure_components(report_mask, disp)
+        min_comp = pget(params, "min_component_size", 4, int)
+        defects = self._measure_components(report_mask, disp, min_comp)
 
         arr = np.asarray(rgb).astype(float)
         data_url = encode_heatmap(arr, disp)
@@ -219,7 +247,9 @@ class EfficientAdDetection(DetectionModel):
         )
 
     @staticmethod
-    def _measure_components(report_mask: np.ndarray, score: np.ndarray) -> list[Defect]:
+    def _measure_components(
+        report_mask: np.ndarray, score: np.ndarray, min_component_size: int = 4
+    ) -> list[Defect]:
         """보고 마스크를 연결요소로 나눠 각 결함을 측정."""
         if not report_mask.any():
             return []
@@ -227,7 +257,7 @@ class EfficientAdDetection(DetectionModel):
         defects: list[Defect] = []
         for lab in range(1, n + 1):
             comp = labels == lab
-            if comp.sum() < 4:  # 노이즈 제거
+            if comp.sum() < max(1, min_component_size):  # 노이즈 제거
                 continue
             meas = measure_mask(comp)
             conf = float(round(float(score[comp].mean()), 3))

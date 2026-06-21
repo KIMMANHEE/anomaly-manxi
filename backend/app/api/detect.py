@@ -8,6 +8,7 @@ ROI는 검출 입력이 아니라 측정·보고 범위로 쓰인다(기획서 �
 from __future__ import annotations
 
 import io
+import json
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from PIL import Image, UnidentifiedImageError
@@ -28,11 +29,16 @@ async def detect(
     image: UploadFile = File(...),
     roi: str = Form(...),
     model: str = Form(DEFAULT_MODEL),
+    params: str = Form("{}"),  # 라이브 파라미터 오버라이드(JSON)
 ) -> DetectResponse:
     try:
         parsed_roi = Roi.model_validate_json(roi)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=f"잘못된 ROI: {exc}") from exc
+    try:
+        parsed_params = json.loads(params or "{}")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"잘못된 params: {exc}") from exc
 
     raw = await image.read()
     try:
@@ -41,4 +47,4 @@ async def detect(
     except (UnidentifiedImageError, OSError) as exc:
         raise HTTPException(status_code=422, detail="이미지를 열 수 없습니다.") from exc
 
-    return run_detection(pil, parsed_roi, model)
+    return run_detection(pil, parsed_roi, model, parsed_params)

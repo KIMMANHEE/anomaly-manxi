@@ -39,6 +39,10 @@ interface AppState {
   detectModel: string;
   availableDetectModels: DetectModelInfo[];
 
+  // 모델별 라이브 파라미터 오버라이드 (model id → { paramId: value })
+  segModelParams: Record<string, Record<string, unknown>>;
+  detectModelParams: Record<string, Record<string, unknown>>;
+
   // 대화
   messages: ChatMessage[];
   stage: ChatStage;
@@ -64,6 +68,10 @@ interface AppState {
   setAvailableModels: (m: SegmentModelInfo[]) => void;
   setDetectModel: (m: string) => void;
   setAvailableDetectModels: (m: DetectModelInfo[]) => void;
+  setSegParam: (model: string, key: string, value: unknown) => void;
+  setDetectParam: (model: string, key: string, value: unknown) => void;
+  resetSegParams: (model: string) => void;
+  resetDetectParams: (model: string) => void;
 
   pushMessage: (m: ChatMessage) => void;
   setStage: (s: ChatStage) => void;
@@ -71,6 +79,24 @@ interface AppState {
 
   // 대화/ROI/검출 초기화 (이미지 목록은 유지)
   resetSession: () => void;
+}
+
+type ParamMap = Record<string, Record<string, unknown>>;
+
+function loadParams(key: string): ParamMap {
+  try {
+    return JSON.parse(localStorage.getItem(key) || "{}") as ParamMap;
+  } catch {
+    return {};
+  }
+}
+
+function saveParams(key: string, val: ParamMap): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(val));
+  } catch {
+    /* localStorage 불가(프라이빗 모드 등) → 무시 */
+  }
 }
 
 const INITIAL_GREETING: ChatMessage = {
@@ -99,6 +125,9 @@ export const useAppStore = create<AppState>((set) => ({
 
   detectModel: "efficient_ad",
   availableDetectModels: [],
+
+  segModelParams: loadParams("segModelParams"),
+  detectModelParams: loadParams("detectModelParams"),
 
   messages: [INITIAL_GREETING],
   stage: "await_region",
@@ -149,6 +178,39 @@ export const useAppStore = create<AppState>((set) => ({
   setAvailableModels: (m) => set({ availableModels: m }),
   setDetectModel: (m) => set({ detectModel: m }),
   setAvailableDetectModels: (m) => set({ availableDetectModels: m }),
+
+  setSegParam: (model, key, value) =>
+    set((s) => {
+      const next = {
+        ...s.segModelParams,
+        [model]: { ...(s.segModelParams[model] ?? {}), [key]: value },
+      };
+      saveParams("segModelParams", next);
+      return { segModelParams: next };
+    }),
+  setDetectParam: (model, key, value) =>
+    set((s) => {
+      const next = {
+        ...s.detectModelParams,
+        [model]: { ...(s.detectModelParams[model] ?? {}), [key]: value },
+      };
+      saveParams("detectModelParams", next);
+      return { detectModelParams: next };
+    }),
+  resetSegParams: (model) =>
+    set((s) => {
+      const next = { ...s.segModelParams };
+      delete next[model];
+      saveParams("segModelParams", next);
+      return { segModelParams: next };
+    }),
+  resetDetectParams: (model) =>
+    set((s) => {
+      const next = { ...s.detectModelParams };
+      delete next[model];
+      saveParams("detectModelParams", next);
+      return { detectModelParams: next };
+    }),
 
   applySegmentOp: (op) => {
     // 분할 파라미터 변경은 상태만 갱신(재분할은 RoiViewer effect가 수행)

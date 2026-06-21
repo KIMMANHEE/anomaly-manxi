@@ -66,6 +66,23 @@ export interface DetectResult {
   fallback?: boolean;
 }
 
+/** 모델 튜닝 파라미터 1개의 스키마(백엔드와 동형). 프런트가 그대로 컨트롤로 렌더. */
+export interface ModelParameter {
+  id: string;
+  label: string;
+  type: "number" | "select" | "checkbox" | "text";
+  scope: "live" | "reload";
+  group: string;
+  default: number | string | boolean | null;
+  min?: number | null;
+  max?: number | null;
+  step?: number | null;
+  options: Array<{ label: string; value: string | number }>;
+  unit: string;
+  description: string;
+  effect: string;
+}
+
 /** 검출 모델 메타데이터(드롭다운 + 설명용) — SegmentModelInfo와 동일 형태 */
 export interface DetectModelInfo {
   id: string;
@@ -75,6 +92,7 @@ export interface DetectModelInfo {
   features: string;
   use_cases: string;
   expected_effects: string;
+  parameters: ModelParameter[];
 }
 
 /** 자동 분할된 한 영역. 이름/ROI여부는 사용자가 부여한다. */
@@ -95,6 +113,7 @@ export interface SegmentModelInfo {
   features: string;
   use_cases: string;
   expected_effects: string;
+  parameters: ModelParameter[];
 }
 
 /** 채팅으로 지시한 세그먼트 조작(백엔드 파싱 결과) */

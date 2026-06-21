@@ -14,14 +14,34 @@ from __future__ import annotations
 
 from PIL import Image
 
-from app.schemas import SegmentRegion
+from app.schemas import ModelParameter, SegmentRegion
 from app.services.measurements import mask_to_polygon, refine_mask_edges
+from app.services.model_params import pget
 from app.services.segmentation.base import SegmentationModel
 from app.services.segmentation.sam2_model import (
     _segment_from_polygon,
     generate_sam2_masks,
     sam2_available,
+    sam2_param_specs,
 )
+
+
+def guided_param_specs() -> list[ModelParameter]:
+    """룰베이스 가이디드 필터 정밀화 파라미터(룰·딥러닝 폴백 공용)."""
+    return [
+        ModelParameter(
+            id="guided_radius", label="가이디드 반경", group="정밀화(룰)",
+            default=8, min=1, max=20, step=1,
+            description="가이디드 필터 커널 반경(원본 에지로 경계 스냅).",
+            effect="↑ 더 넓게 에지에 맞춰 매끈 / ↓ 국소적·원래 마스크에 가깝게.",
+        ),
+        ModelParameter(
+            id="guided_eps", label="가이디드 eps", group="정밀화(룰)",
+            default=0.001, min=0.0001, max=0.1, step=0.0001,
+            description="가이디드 필터 평활 강도(eps).",
+            effect="↑ 더 매끄럽지만 디테일 손실 / ↓ 에지 디테일 보존, 잡음 민감.",
+        ),
+    ]
 
 
 class SAM2RefinerSegmentation(SegmentationModel):
@@ -43,14 +63,23 @@ class SAM2RefinerSegmentation(SegmentationModel):
         # 정밀화(cv2)는 있으면 적용·없으면 폴백이라 가용성 게이트는 SAM2와 동일.
         return sam2_available()
 
-    def segment(self, image: Image.Image, max_regions: int) -> list[SegmentRegion]:
+    def parameters(self) -> list[ModelParameter]:
+        return sam2_param_specs() + guided_param_specs()
+
+    def segment(
+        self, image: Image.Image, max_regions: int, params: dict | None = None
+    ) -> list[SegmentRegion]:
         import numpy as np
 
-        masks, infer_arr, inv, orig_w, orig_h = generate_sam2_masks(image, max_regions)
+        masks, infer_arr, inv, orig_w, orig_h = generate_sam2_masks(
+            image, max_regions, params
+        )
+        radius = pget(params, "guided_radius", None, int)
+        eps = pget(params, "guided_eps", None, float)
         segments: list[SegmentRegion] = []
         for i, m in enumerate(masks):
             mask = np.asarray(m["segmentation"], dtype=bool)
-            refined = refine_mask_edges(mask, infer_arr)  # 원본 에지에 경계 스냅
+            refined = refine_mask_edges(mask, infer_arr, radius, eps)  # 원본 에지에 스냅
             poly = mask_to_polygon(refined)
             if len(poly) < 3:
                 continue

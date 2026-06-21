@@ -18,7 +18,9 @@ class _PlannedDetection(DetectionModel):
     def is_available(self) -> bool:
         return False
 
-    def detect(self, image: Image.Image, roi: Roi) -> DetectResponse:
+    def detect(
+        self, image: Image.Image, roi: Roi, params: dict | None = None
+    ) -> DetectResponse:
         raise NotImplementedError(f"{self.id} 모델은 아직 구현되지 않았습니다.")
 
 

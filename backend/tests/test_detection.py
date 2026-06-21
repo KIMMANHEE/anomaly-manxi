@@ -59,3 +59,26 @@ def test_mock_model_runs_directly():
     assert resp.fallback is False
     assert resp.model == "mock"
     assert resp.heatmap_width == 128
+
+
+def test_efficientad_exposes_parameters():
+    eff = get_model("efficient_ad")
+    specs = eff.parameters()
+    ids = {p.id for p in specs}
+    assert {"threshold", "min_component_size"}.issubset(ids)
+    # 각 파라미터는 의미·기대효과를 갖는다(UI 표시용)
+    for p in specs:
+        assert p.description and p.effect
+    # info()에도 그대로 노출
+    assert ids.issubset({p.id for p in eff.info().parameters})
+
+
+def test_detection_accepts_params_without_error():
+    # dev에선 efficient_ad 미가용 → mock 폴백이지만 params 전달이 깨지지 않아야 함
+    resp = run_detection(_img(), _roi(), "efficient_ad", {"threshold": 0.3})
+    assert resp.fallback is True
+    assert resp.model == "mock"
+
+
+def test_mock_has_no_parameters():
+    assert get_model("mock").parameters() == []
