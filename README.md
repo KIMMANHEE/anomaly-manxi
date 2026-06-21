@@ -411,6 +411,17 @@ npm run dev          # http://localhost:5173 (백엔드 8000으로 프록시)
 실제 **SAM2 / SAM2Refiner(룰·딥러닝) / EfficientAD**를 켭니다. venv(`.venv-gpu`)·torch·딥러닝 의존성
 **설치 상세는 위 절**을 따르고(중복 방지), 여기서는 **실행 명령**만 정리합니다. 프런트는 Path A의 2)와 동일합니다.
 
+> **한 번에 다 켜기(권장): `./run_all.sh`** — 체크포인트 경로를 `.env`에 한 번만 적어두면 한 명령으로
+> 모든 모델 env를 세팅하고 서버를 실행하며, 각 모델 가용성(✓/✗)을 콘솔에 출력합니다.
+> ```bash
+> cd backend
+> cp .env.example .env       # 그 다음 .env 의 SAM2/SAMRefiner/EfficientAD 경로를 실제 경로로 편집
+> ./run_all.sh               # .venv-gpu 활성화 + 모든 env + 가용성 출력 + uvicorn(8000)
+> # 다른 터미널: cd frontend && npm run dev
+> ```
+> 콘솔의 `✓ SAM2 …`, `✓ SAM2Refiner(딥러닝) …`, `✓ EfficientAD …` 세 줄이 모두 ✓면 전체 기능이 켜진 것입니다
+> (✗는 해당 경로 미설정/파일 없음 → 그 모델만 mock·룰베이스로 폴백). 아래는 `run_all.sh` 없이 직접 켜는 방법입니다.
+
 - **공통 설치**: `.venv-gpu`(Python 3.12) + `torch`(CUDA 인덱스 URL) + `uv pip install -r requirements-gpu.txt`.
   자세히 → [SAM2 실제 사용 (GPU PC)](#sam2-실제-사용-gpu-pc--검증된-설치-절차).
 - **SAM2 (+ 룰베이스 리파이너)** — 체크포인트만 받으면 둘 다 켜집니다(룰 리파이너는 추가 설치 없음):
