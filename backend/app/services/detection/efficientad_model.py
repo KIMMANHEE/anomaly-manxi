@@ -67,6 +67,10 @@ def _get_inferencer(path: str, device: str):
     cached = _INFERENCER_CACHE.get(key)
     if cached is not None:
         return cached
+    # torch>=2.6은 torch.load 기본이 weights_only=True라, anomalib가 torch 산출물(pickle)을
+    # 로드할 때 TRUST_REMOTE_CODE=1을 요구한다. EFFICIENTAD_MODEL_PATH는 운영자가 직접
+    # 학습·지정한 신뢰 모델이므로 기본 허용한다(원치 않으면 환경변수로 미리 0 설정 가능).
+    os.environ.setdefault("TRUST_REMOTE_CODE", "1")
     from anomalib.deploy import TorchInferencer  # 지연 import (gated)
 
     # anomalib 버전에 따라 인자명이 다를 수 있어 방어적으로 시도한다.
