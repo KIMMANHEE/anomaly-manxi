@@ -30,6 +30,15 @@ def test_registry_contains_expected_models():
     assert DEFAULT_MODEL == "efficient_ad"
 
 
+def test_detect_response_has_diagnostics_field():
+    # dev(미설치) → mock 폴백: 진단은 실엔진(EfficientAD)만 채우므로 None
+    resp = run_detection(_img(), _roi(), "efficient_ad")
+    assert resp.fallback is True
+    assert resp.diagnostics is None
+    # 스키마 자체는 진단 필드를 가진다(실엔진이 채울 자리)
+    assert "diagnostics" in type(resp).model_fields
+
+
 def test_efficientad_unavailable_reason_branches(monkeypatch, tmp_path):
     import importlib.util as iu
 

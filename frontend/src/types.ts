@@ -55,6 +55,20 @@ export interface Defect {
   measurements: DefectMeasurements;
 }
 
+/** 검출 판정 진단(EfficientAD 등 실엔진). "히트맵 빨간데 0건"의 단계별 카운트. */
+export interface DetectDiagnostics {
+  mask_source: string; // "pred_mask" | "threshold"
+  threshold?: number | null;
+  flagged_px: number; // 이상 표시 픽셀(ROI 전, 전체)
+  roi_px: number;
+  report_px: number; // ROI ∩ 이상
+  components_found: number;
+  components_kept: number; // = 보고된 결함 수
+  amap_max?: number | null;
+  amap_mean?: number | null;
+  image_px: number;
+}
+
 export interface DetectResult {
   heatmap_data_url: string;
   heatmap_width: number;
@@ -64,6 +78,7 @@ export interface DetectResult {
   model?: string;
   model_label?: string;
   fallback?: boolean;
+  diagnostics?: DetectDiagnostics | null;
 }
 
 /** 모델 튜닝 파라미터 1개의 스키마(백엔드와 동형). 프런트가 그대로 컨트롤로 렌더. */
