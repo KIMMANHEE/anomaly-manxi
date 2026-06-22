@@ -30,6 +30,7 @@ from PIL import Image
 from app.schemas import (
     Defect,
     DefectMeasurements,
+    DetectDiagnostics,
     DetectResponse,
     ModelParameter,
     Point,
@@ -246,6 +247,8 @@ class EfficientAdDetection(DetectionModel):
         pmask = _extract_pred_mask(predictions, w, h)
 
         # 마스크: 캘리브레이션 pred_mask 우선, 없으면 anomaly_map 임계 폴백
+        mask_source = "pred_mask"
+        thr: float | None = None
         if pmask is not None:
             anomaly_mask = pmask
         elif amap is not None:
@@ -253,6 +256,7 @@ class EfficientAdDetection(DetectionModel):
             env_thr = float(os.environ.get("EFFICIENTAD_THRESHOLD", "0.5"))
             thr = pget(params, "threshold", env_thr, float)  # 라이브 오버라이드
             anomaly_mask = disp >= thr
+            mask_source = "threshold"
             logger.warning(
                 "EfficientAD pred_mask 없음 → anomaly_map min-max 임계(%.2f)로 폴백", thr
             )
@@ -260,13 +264,28 @@ class EfficientAdDetection(DetectionModel):
             raise ValueError("anomalib 추론 결과에 anomaly_map/pred_mask가 모두 없습니다.")
 
         # ROI = 측정·보고 범위: 전체 검출 결과를 ROI와 교집합
-        report_mask = anomaly_mask & _roi_mask(roi, w, h)
+        roi_mask = _roi_mask(roi, w, h)
+        report_mask = anomaly_mask & roi_mask
 
         # 표시·신뢰도용 점수맵(0~1). anomaly_map 있으면 그걸, 없으면 마스크 자체.
         disp = _normalize_for_display(amap) if amap is not None else anomaly_mask.astype(float)
 
         min_comp = pget(params, "min_component_size", 4, int)
-        defects = self._measure_components(report_mask, disp, min_comp)
+        defects, n_found, n_kept = self._measure_components(report_mask, disp, min_comp)
+
+        # 진단: "빨간데 0건"이 어느 단계에서 갈렸는지(모델 판정/ROI/최소크기) 수치로 표면화
+        diagnostics = DetectDiagnostics(
+            mask_source=mask_source,
+            threshold=thr,
+            flagged_px=int(np.asarray(anomaly_mask).sum()),
+            roi_px=int(np.asarray(roi_mask).sum()),
+            report_px=int(np.asarray(report_mask).sum()),
+            components_found=n_found,
+            components_kept=n_kept,
+            amap_max=round(float(amap.max()), 4) if amap is not None else None,
+            amap_mean=round(float(amap.mean()), 4) if amap is not None else None,
+            image_px=w * h,
+        )
 
         arr = np.asarray(rgb).astype(float)
         data_url = encode_heatmap(arr, disp)
@@ -276,15 +295,19 @@ class EfficientAdDetection(DetectionModel):
             heatmap_width=w,
             heatmap_height=h,
             defects=defects,
+            diagnostics=diagnostics,
         )
 
     @staticmethod
     def _measure_components(
         report_mask: np.ndarray, score: np.ndarray, min_component_size: int = 4
-    ) -> list[Defect]:
-        """보고 마스크를 연결요소로 나눠 각 결함을 측정."""
+    ) -> tuple[list[Defect], int, int]:
+        """보고 마스크를 연결요소로 나눠 각 결함을 측정.
+
+        반환: (defects, 연결요소 총 개수, 최소 크기 통과 개수). 진단 노출용으로 카운트도 돌려준다.
+        """
         if not report_mask.any():
-            return []
+            return [], 0, 0
         labels, n = _connected_components(report_mask)
         defects: list[Defect] = []
         for lab in range(1, n + 1):
@@ -309,7 +332,7 @@ class EfficientAdDetection(DetectionModel):
                     ),
                 )
             )
-        return defects
+        return defects, int(n), len(defects)
 
 
 def _connected_components(mask: np.ndarray) -> tuple[np.ndarray, int]:

@@ -192,6 +192,24 @@ class DetectModelInfo(BaseModel):
     unavailable_reason: str | None = None  # 미가용 사유(available=True면 None)
 
 
+class DetectDiagnostics(BaseModel):
+    """검출 판정 진단 — "히트맵은 빨간데 결함 0건"이 어느 단계에서 갈렸는지 수치로 표면화.
+
+    히트맵(표시)은 anomaly_map의 이미지별 min-max 정규화라 항상 빨갛게 보이지만, 판정은
+    pred_mask(보정) 또는 임계 → ROI 교집합 → 연결요소(최소 크기)로 별개로 이뤄진다.
+    """
+    mask_source: str = ""              # "pred_mask"(보정) | "threshold"(폴백)
+    threshold: float | None = None     # threshold 폴백일 때 사용한 값
+    flagged_px: int = 0                # 모델이 이상으로 표시한 픽셀(ROI 전, 전체 이미지)
+    roi_px: int = 0                    # ROI 마스크 픽셀 수
+    report_px: int = 0                 # ROI ∩ 이상 픽셀 수
+    components_found: int = 0          # 연결요소 총 개수
+    components_kept: int = 0           # 최소 크기 통과(= 보고된 결함 수)
+    amap_max: float | None = None      # raw anomaly_map 최대(절대 스케일; min-max 전)
+    amap_mean: float | None = None
+    image_px: int = 0                  # 이미지 전체 픽셀(w*h)
+
+
 class DetectResponse(BaseModel):
     # model_* 필드가 pydantic 보호 네임스페이스와 겹치는 경고 방지(SegmentResponse와 동일)
     model_config = ConfigDict(protected_namespaces=())
@@ -205,6 +223,7 @@ class DetectResponse(BaseModel):
     model: str = "mock"           # 실제 사용된 검출 모델 id
     model_label: str = "Mock"
     fallback: bool = False        # 요청 모델이 unavailable이라 mock으로 대체됐는지
+    diagnostics: DetectDiagnostics | None = None  # 검출 판정 진단(EfficientAD 등 실엔진만)
 
 
 # 재로딩 설정(체크포인트·디바이스 등) — GET/POST /api/settings

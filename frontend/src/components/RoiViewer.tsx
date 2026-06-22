@@ -17,12 +17,44 @@ import { useHtmlImage } from "../lib/useHtmlImage";
 import { useSize } from "../lib/useSize";
 import { useZoomPan } from "../lib/useZoomPan";
 import { useAppStore } from "../store/useAppStore";
-import { emptyRoi, type Point, type SegmentRegion } from "../types";
+import {
+  emptyRoi,
+  type DetectResult,
+  type Point,
+  type SegmentRegion,
+} from "../types";
 import ModelSelector from "./ModelSelector";
 import DetectModelSelector from "./DetectModelSelector";
 import ModelParametersPanel from "./ModelParametersPanel";
 
 type Mode = "select" | "move";
+
+/** "히트맵 빨간데 0건"이 어느 단계에서 갈렸는지 채팅에 한 줄로 진단. */
+function diagnoseDetect(r: DetectResult): string {
+  const d = r.diagnostics;
+  if (!d) return "";
+  const lines: string[] = [];
+  if (r.defects.length === 0) {
+    if (d.flagged_px === 0) {
+      lines.push(
+        "원인: 모델이 이 이미지를 정상으로 판정했습니다(히트맵의 빨강은 이미지별 상대 대비일 뿐 절대 이상 아님). 학습셋/임계 점검 필요.",
+      );
+    } else if (d.report_px === 0) {
+      lines.push(
+        "원인: 모델이 표시한 이상영역이 ROI 밖입니다 → ROI/분할(SAM) 재설정 필요.",
+      );
+    } else if (d.components_kept === 0) {
+      lines.push(
+        "원인: ROI 안 이상영역이 최소 결함크기보다 작아 걸러졌습니다 → ⚙ 파라미터의 min_component_size를 낮추세요.",
+      );
+    }
+  }
+  const amax = d.amap_max != null ? `, anomaly_map 최대=${d.amap_max}` : "";
+  lines.push(
+    `진단: 이상 ${d.flagged_px}px(전체) → ROI안 ${d.report_px}px → 영역 ${d.components_found}개(통과 ${d.components_kept}). 판정원천=${d.mask_source}${amax}`,
+  );
+  return "\n" + lines.join("\n");
+}
 
 const centroid = (pts: Point[]): Point => {
   if (pts.length === 0) return { x: 0, y: 0 };
@@ -183,7 +215,9 @@ export default function RoiViewer() {
         content:
           (n > 0
             ? `검사 완료: 결함 ${n}건을 검출했습니다. 우측 하단에서 히트맵과 측정값을 확인하세요.`
-            : "검사 완료: ROI 내에서 결함을 찾지 못했습니다.") + fallbackNote,
+            : "검사 완료: ROI 내에서 결함을 찾지 못했습니다.") +
+          diagnoseDetect(result) +
+          fallbackNote,
       });
     } finally {
       setBusy(false);
