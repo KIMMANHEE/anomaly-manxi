@@ -420,12 +420,16 @@ npm run dev          # http://localhost:5173 (백엔드 8000으로 프록시)
 > 모든 모델 env를 세팅하고 서버를 실행하며, 각 모델 가용성(✓/✗)을 콘솔에 출력합니다.
 > ```bash
 > cd backend
-> cp .env.example .env       # 그 다음 .env 의 SAM2/SAMRefiner/EfficientAD 경로를 실제 경로로 편집
+> cp .env.example .env       # ⚠ 한 번만! (다시 실행하면 편집 내용이 덮어써짐)
+> #   체크포인트가 표준 위치(backend/checkpoints, backend/models)에 있으면 .env 편집 없이 그대로 동작.
+> #   다른 위치면 .env 의 경로만 절대경로로 수정.
 > ./run_all.sh               # .venv-gpu 활성화 + 모든 env + 가용성 출력 + uvicorn(8000)
 > # 다른 터미널: cd frontend && npm run dev
 > ```
-> 콘솔의 `✓ SAM2 …`, `✓ SAM2Refiner(딥러닝) …`, `✓ EfficientAD …` 세 줄이 모두 ✓면 전체 기능이 켜진 것입니다
-> (✗는 해당 경로 미설정/파일 없음 → 그 모델만 mock·룰베이스로 폴백). 아래는 `run_all.sh` 없이 직접 켜는 방법입니다.
+> 콘솔의 `✓ sam2 …`, `✓ sam2_refiner_dl …`, `✓ efficient_ad …` 가 모두 ✓면 전체 기능이 켜진 것입니다
+> (✗는 옆에 사유가 표시됨 → 그 모델만 mock·룰베이스로 폴백). `.env`에 `/abs/path/to/...` 예시 경로가 그대로
+> 남아 있으면 런처가 자동 무시하고 표준 위치를 찾으며, `backend/models`에 `.pt`가 하나뿐이면 EfficientAD를
+> 자동 선택합니다. 아래는 `run_all.sh` 없이 직접 켜는 방법입니다.
 
 - **공통 설치**: `.venv-gpu`(Python 3.12) + `torch`(CUDA 인덱스 URL) + `uv pip install -r requirements-gpu.txt`.
   자세히 → [SAM2 실제 사용 (GPU PC)](#sam2-실제-사용-gpu-pc--검증된-설치-절차).
