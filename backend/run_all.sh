@@ -30,6 +30,17 @@ else
   echo "[run_all] .env 없음 → 기본값/현재 env 사용 ('.env.example' 복사해 경로를 채우면 편함)"
 fi
 
+# .env.example 의 자리표시 경로(/abs/path/to/...)가 그대로 남아 있으면 무시 →
+# 아래 기본값/자동탐지가 적용되도록 한다(cp .env.example .env 만 하고 안 고친 경우 자동 복구).
+for _v in SAM2_CHECKPOINT SAM2_MODEL_CFG SAMREFINER_SAM_CHECKPOINT EFFICIENTAD_MODEL_PATH; do
+  case "${!_v:-}" in
+    */abs/path/to/*)
+      unset "$_v"
+      echo "[run_all] $_v 의 예시 경로(/abs/path/to/...) 무시 → 기본값/자동탐지 사용"
+      ;;
+  esac
+done
+
 # 기본값(이미 export/.env 로 설정돼 있으면 그 값 유지)
 export SAM2_CHECKPOINT="${SAM2_CHECKPOINT:-$BK/checkpoints/sam2.1_hiera_large.pt}"
 export SAM2_MODEL_CFG="${SAM2_MODEL_CFG:-configs/sam2.1/sam2.1_hiera_l.yaml}"
@@ -37,6 +48,15 @@ export SAMREFINER_MODEL_TYPE="${SAMREFINER_MODEL_TYPE:-vit_h}"
 # SAMRefiner 클론이 있으면 import 경로 추가('from sam_refiner import sam_refiner')
 if [[ -d "$BK/samrefiner" ]]; then
   export PYTHONPATH="$BK/samrefiner:${PYTHONPATH:-}"
+fi
+
+# EfficientAD 경로가 미설정/없음이고 models/ 에 .pt 가 하나뿐이면 자동 선택(편의).
+if [[ -z "${EFFICIENTAD_MODEL_PATH:-}" || ! -f "${EFFICIENTAD_MODEL_PATH:-}" ]]; then
+  mapfile -t _pts < <(ls -1 "$BK"/models/*.pt 2>/dev/null || true)
+  if [[ ${#_pts[@]} -eq 1 ]]; then
+    export EFFICIENTAD_MODEL_PATH="${_pts[0]}"
+    echo "[run_all] EfficientAD 모델 자동 선택: $EFFICIENTAD_MODEL_PATH"
+  fi
 fi
 
 # 가용성 점검: 앱이 실제로 판정하는 가용성(미설치 이유 포함)을 그대로 출력 — UI와 100% 일치.
