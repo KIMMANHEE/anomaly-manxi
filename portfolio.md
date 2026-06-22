@@ -159,7 +159,8 @@ anomaly-manxi/
 |---|---|---|---|
 | `efficient_ad` | 구현(기본) | anomalib EfficientAD(OCOM), ms급·픽셀 이상맵 | torch+anomalib+학습 model.pt |
 | `mock` | 구현 | ROI 내 합성 블롭(결정적) | 항상 |
-| `dinomaly2` / `dlvp_clip` | 예정 | few-shot 다품목 / zero-shot | — |
+| `dlvp_clip` | 구현(베이스라인) | OpenCLIP zero-shot(무학습) — 정상/이상 텍스트 프롬프트(품목명) + 윈도우 이상맵(+선택 HFD) | torch+open_clip(첫 실행 시 가중치 다운로드) |
+| `dinomaly2` | 예정 | DINOv2 few-shot 다품목 | — |
 
 > **EfficientAD 판정 기준**: 모델 보정 `pred_mask`(없으면 정규화 이상맵 ≥ `threshold`) **∩ ROI** →
 > 연결요소 중 `min_component_size` 이상 → 각각 결함(신뢰도 = 영역 평균 점수).
@@ -200,7 +201,8 @@ anomaly-manxi/
 - **Phase 1 (완료)** — 4-패널 UI·드래그드롭·다중 명명 세그먼트 ROI 워크플로우·채팅·mock. GPU 불필요.
 - **Phase 2 (완료)** — ROI 분할 모델 선택: **SAM2 + SAM2Refiner(룰·딥러닝)** 구현·GPU 검증. (SAM3/EdgeSAM 예정)
 - **Phase 3a (완료)** — **EfficientAD** 실엔진(anomalib v2)·측정·히트맵·검출 진단. + 모델 파라미터 컨트롤 패널.
-- **다음** — Dinomaly2(few-shot 다품목, 3b) · DLVP-CLIP(zero-shot) · **결함 type 분류 모듈**(휴리스틱/VLM, 기획서 §9.4)
+- **Phase 3c (베이스라인 구현)** — **DLVP-CLIP** zero-shot(OpenCLIP, 무학습 콜드스타트). SLFS/MLoP 정밀맵은 후속.
+- **다음** — Dinomaly2(few-shot 다품목, 3b) · **결함 type 분류 모듈**(휴리스틱/VLM, 기획서 §9.4)
   · 히트맵에 ROI/판정 마스크 오버레이.
 
 ---

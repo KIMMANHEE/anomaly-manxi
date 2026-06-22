@@ -56,6 +56,10 @@ def test_settings_endpoints(monkeypatch, tmp_path):
     client.post("/api/settings", json={"values": {"EFFICIENTAD_DEVICE": ""}})
 
 
+def test_dlvp_clip_reload_keys_present():
+    assert {"DLVP_CLIP_DEVICE", "DLVP_CLIP_MODEL"}.issubset(set(runtime_settings.RELOAD_KEYS))
+
+
 def test_models_expose_reload_params():
     reload_ids = {p.id for p in get_seg_model("sam2").parameters() if p.scope == "reload"}
     assert {"SAM2_CHECKPOINT", "SAM2_MODEL_CFG", "SAM2_DEVICE"}.issubset(reload_ids)

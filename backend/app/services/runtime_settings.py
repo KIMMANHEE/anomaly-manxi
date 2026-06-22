@@ -26,6 +26,8 @@ RELOAD_KEYS: tuple[str, ...] = (
     "SAMREFINER_USE_HQ",
     "EFFICIENTAD_MODEL_PATH",
     "EFFICIENTAD_DEVICE",
+    "DLVP_CLIP_DEVICE",
+    "DLVP_CLIP_MODEL",
 )
 
 _DEFAULT_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "runtime_settings.json")
@@ -105,5 +107,11 @@ def flush_caches() -> None:
         from app.services.detection.efficientad_model import _INFERENCER_CACHE
 
         _INFERENCER_CACHE.clear()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from app.services.detection.dlvp_clip_model import _MODEL_CACHE
+
+        _MODEL_CACHE.clear()
     except Exception:  # noqa: BLE001
         pass
