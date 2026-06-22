@@ -317,10 +317,8 @@ export EFFICIENTAD_MODEL_PATH=$(pwd)/models/battery_tab.pt   # train_efficientad
 export EFFICIENTAD_DEVICE=cuda          # 선택(기본: cuda 가능 시 cuda)
 ```
 
-> **EfficientAD가 안 켜질 때** (`available:false` / 콘솔 `✗`): ① `EFFICIENTAD_MODEL_PATH`가 **실제 `.pt` 파일**
-> (디렉터리 아님)을 가리키는지 — 학습 산출물은 보통 `backend/models/<품목>.pt`, ② 그 venv에 `torch`+`anomalib`
-> 설치됐는지, ③ `curl -s localhost:8000/api/settings`로 **현재 적용 값** 확인(전에 ⚙ UI에서 다른 값/빈 값을 적용했다면
-> `runtime_settings.json`이 `.env`보다 우선), ④ `curl -s localhost:8000/api/detect/models`로 `efficient_ad` 상태 확인.
+> **EfficientAD/SAM이 ✗(미설치)로 뜨면** → 아래 "실행 방법"의 [모델이 미설치(✗)로 뜰 때 — 체크리스트](#모델이-미설치로-뜰-때--체크리스트)
+> 를 따른다(경로 · `runtime_settings.json` 우선순위 · 의존성 점검).
 
 > 위 환경변수는 아래 **모델 파라미터 컨트롤 패널의 "재로딩 설정"** 에서 UI로도 바꿀 수 있다(env 없이 모델 교체).
 
@@ -487,6 +485,29 @@ curl -s http://localhost:8000/api/segment/models | python3 -m json.tool   # sam2
 curl -s http://localhost:8000/api/detect/models  | python3 -m json.tool   # efficient_ad
 curl -s http://localhost:8000/api/settings       | python3 -m json.tool   # 재로딩 설정 현재값
 ```
+
+### 모델이 미설치(✗)로 뜰 때 — 체크리스트
+
+`./run_all.sh` 콘솔이나 UI 드롭다운에 `✗ <모델> → <사유>`가 보이면 **사유에 따라** 조치한다.
+
+1. **`체크포인트 파일 없음: /abs/path/to/...`** — `.env`가 예시 경로 그대로다.
+   - `backend/.env`를 **실제 경로로 한 번만** 설정한다. ⚠ **`cp .env.example .env`를 다시 실행하지 말 것** —
+     매번 `.env`를 예시값(`/abs/path/to/...`)으로 덮어쓴다. (표준 위치에 파일이 있으면 최신 런처는 예시 경로를
+     자동 무시하고 표준 위치를 찾는다.)
+2. **`.env`는 올바른데도 `/abs/path/to/...`(또는 옛 경로)가 계속 뜬다** — `backend/runtime_settings.json`이
+   `.env`보다 **우선**한다(전에 UI ⚙ 재로딩 설정에서 적용한 값이 저장됨). 우선순위:
+   **`runtime_settings.json`(UI) > `.env`(env) > 기본값**.
+   ```bash
+   cd backend
+   cat runtime_settings.json      # 어떤 경로가 우선되는지 확인(/abs/path/to 등)
+   rm -f runtime_settings.json    # 삭제하면 .env 값이 쓰임 (또는 UI에서 올바른 경로로 다시 적용)
+   ```
+3. **`torch 미설치` / `anomalib 미설치` / `sam2 패키지 미설치`** — 그 `.venv-gpu`에 의존성이 없다.
+   EfficientAD는 `torch`+`anomalib`, SAM2는 `torch`+`sam2` 필요(설치는 위 GPU 설치 절 참고).
+4. **`구현 예정입니다.`** (sam3 / edge_sam / dinomaly2 / dlvp_clip) — 아직 미구현(정상). mock으로 폴백된다.
+
+> `sam2_refiner_dl`은 SAM2만 되면 ✓(사용 가능)지만, **실제 딥러닝 정밀화**는 SAM v1 체크포인트
+> (`SAMREFINER_SAM_CHECKPOINT`) + SAMRefiner 설치가 있을 때만이고, 없으면 룰베이스로 동작한다(미설치 아님).
 
 ### 모델 파라미터 패널 (추가 실행 없음)
 
