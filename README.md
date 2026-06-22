@@ -8,7 +8,7 @@ Claude chat처럼 **대화**로 검사 영역을 대략 지정하면, 시스템�
 결함의 **type**과 측정값(width, height, length, area, diameter, perimeter,
 pixel positions)을 보고한다.
 
-> 자세한 기획은 [`docs/기획서.md`](docs/기획서.md) 참고.
+> 프로젝트 전체 소개(기술 스택·기능·아키텍처)는 [`portfolio.md`](portfolio.md), 자세한 기획은 [`docs/기획서.md`](docs/기획서.md) 참고.
 
 ## 구성
 
@@ -508,6 +508,16 @@ curl -s http://localhost:8000/api/settings       | python3 -m json.tool   # 재�
 
 > `sam2_refiner_dl`은 SAM2만 되면 ✓(사용 가능)지만, **실제 딥러닝 정밀화**는 SAM v1 체크포인트
 > (`SAMREFINER_SAM_CHECKPOINT`) + SAMRefiner 설치가 있을 때만이고, 없으면 룰베이스로 동작한다(미설치 아님).
+
+### "히트맵은 빨간데 결함 0건"일 때
+
+히트맵은 `anomaly_map`을 **이미지별 min-max로 정규화**해 그리므로 정상 이미지도 늘 빨갛게 보인다(절대 이상
+아님). 결함 판정은 **보정 `pred_mask`(없으면 임계) ∩ ROI → 연결요소(≥`min_component_size`)** 로 별개로 한다.
+검사하면 채팅에 **진단 줄**이 떠 원인을 수치로 구분해 준다:
+
+- `이상 0px(전체) …` → **모델이 정상으로 판정**(빨강은 상대 대비 착시) → 학습셋/임계 점검
+- `이상 N>0px → ROI안 0px` → **이상영역이 ROI 밖** → ROI/분할(SAM) 재설정
+- `ROI안 >0px → 통과 0` → **최소 결함크기로 걸러짐** → ⚙ 파라미터의 `min_component_size`↓
 
 ### 모델 파라미터 패널 (추가 실행 없음)
 
