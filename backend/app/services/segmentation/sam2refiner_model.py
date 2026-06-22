@@ -23,6 +23,7 @@ from app.services.segmentation.sam2_model import (
     generate_sam2_masks,
     sam2_available,
     sam2_param_specs,
+    sam2_unavailable_reason,
 )
 
 
@@ -62,6 +63,9 @@ class SAM2RefinerSegmentation(SegmentationModel):
     def is_available(self) -> bool:
         # 정밀화(cv2)는 있으면 적용·없으면 폴백이라 가용성 게이트는 SAM2와 동일.
         return sam2_available()
+
+    def unavailable_reason(self) -> str | None:
+        return sam2_unavailable_reason()
 
     def parameters(self) -> list[ModelParameter]:
         return sam2_param_specs() + guided_param_specs()

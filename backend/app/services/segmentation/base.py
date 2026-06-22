@@ -65,6 +65,16 @@ class SegmentationModel(ABC):
         """
         return None
 
+    def unavailable_reason(self) -> str | None:
+        """미가용 사유(가용하면 None). 구체 모델이 오버라이드해 원인을 표면화한다."""
+        if self.is_available():
+            return None
+        return (
+            "구현 예정입니다."
+            if self.status == "planned"
+            else "필요한 라이브러리/체크포인트가 없습니다."
+        )
+
     def info(self) -> SegmentModelInfo:
         return SegmentModelInfo(
             id=self.id,
@@ -75,4 +85,5 @@ class SegmentationModel(ABC):
             use_cases=self.use_cases,
             expected_effects=self.expected_effects,
             parameters=self.parameters(),
+            unavailable_reason=self.unavailable_reason(),
         )

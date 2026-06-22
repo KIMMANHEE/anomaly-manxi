@@ -23,6 +23,7 @@ from app.services.segmentation.sam2_model import (
     generate_sam2_masks,
     sam2_available,
     sam2_param_specs,
+    sam2_unavailable_reason,
 )
 from app.services.segmentation.sam2refiner_model import guided_param_specs
 from app.services.segmentation.samrefiner import run_samrefiner, samrefiner_available
@@ -141,6 +142,10 @@ class SAM2RefinerDLSegmentation(SegmentationModel):
     def is_available(self) -> bool:
         # SAM2만 되면 선택 가능. 정밀화는 SAMRefiner 있으면 딥러닝, 없으면 룰베이스로 self-degrade.
         return sam2_available()
+
+    def unavailable_reason(self) -> str | None:
+        # 가용성은 SAM2 기준(SAMRefiner 미설치는 '미설치'가 아니라 룰베이스 폴백).
+        return sam2_unavailable_reason()
 
     def refinement_note(self) -> str:
         # segment() 직후라면 그때 '실제로' 적용된 레인을 반환(런타임 폴백까지 정확히 표면화).

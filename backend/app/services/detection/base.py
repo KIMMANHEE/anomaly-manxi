@@ -45,6 +45,16 @@ class DetectionModel(ABC):
         """이 모델의 튜닝 파라미터 스키마(없으면 빈 리스트)."""
         return []
 
+    def unavailable_reason(self) -> str | None:
+        """미가용 사유(가용하면 None). 구체 모델이 오버라이드해 원인을 표면화한다."""
+        if self.is_available():
+            return None
+        return (
+            "구현 예정입니다."
+            if self.status == "planned"
+            else "필요한 라이브러리/체크포인트가 없습니다."
+        )
+
     def info(self) -> DetectModelInfo:
         return DetectModelInfo(
             id=self.id,
@@ -55,4 +65,5 @@ class DetectionModel(ABC):
             use_cases=self.use_cases,
             expected_effects=self.expected_effects,
             parameters=self.parameters(),
+            unavailable_reason=self.unavailable_reason(),
         )

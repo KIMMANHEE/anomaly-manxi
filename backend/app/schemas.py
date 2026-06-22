@@ -130,6 +130,7 @@ class SegmentModelInfo(BaseModel):
     use_cases: str                # 어떤 때 사용
     expected_effects: str         # 기대 효과
     parameters: list[ModelParameter] = Field(default_factory=list)  # 튜닝 파라미터 스키마
+    unavailable_reason: str | None = None  # 미가용 사유(available=True면 None)
 
 
 class SegmentResponse(BaseModel):
@@ -188,6 +189,7 @@ class DetectModelInfo(BaseModel):
     use_cases: str                # 어떤 때 사용
     expected_effects: str         # 기대 효과
     parameters: list[ModelParameter] = Field(default_factory=list)  # 튜닝 파라미터 스키마
+    unavailable_reason: str | None = None  # 미가용 사유(available=True면 None)
 
 
 class DetectResponse(BaseModel):

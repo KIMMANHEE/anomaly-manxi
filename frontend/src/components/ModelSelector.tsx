@@ -15,11 +15,12 @@ export default function ModelSelector() {
     setSegModel(id); // 변경 → RoiViewer가 자동 재분할
     const m = availableModels.find((x) => x.id === id);
     if (!m) return;
+    const reason = m.unavailable_reason ? `: ${m.unavailable_reason}` : "";
     const tag = m.available
       ? ""
       : m.status === "planned"
         ? " (구현 예정 — 현재는 mock으로 대체됩니다)"
-        : " (미설치 — 현재는 mock으로 대체됩니다)";
+        : ` (미설치${reason} — 현재는 mock으로 대체됩니다)`;
     pushMessage({
       role: "assistant",
       content:
@@ -42,7 +43,11 @@ export default function ModelSelector() {
         {availableModels.map((m) => (
           <option key={m.id} value={m.id}>
             {m.label}
-            {m.status === "planned" ? " (예정)" : m.available ? "" : " (미설치)"}
+            {m.status === "planned"
+              ? " (예정)"
+              : m.available
+                ? ""
+                : ` (미설치${m.unavailable_reason ? `: ${m.unavailable_reason}` : ""})`}
           </option>
         ))}
       </select>

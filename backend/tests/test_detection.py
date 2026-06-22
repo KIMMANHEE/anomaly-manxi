@@ -10,6 +10,7 @@ from PIL import Image
 
 from app.schemas import Roi, RoiShape
 from app.services.detection import known_model_ids, run_detection
+from app.services.detection import efficientad_model as eff
 from app.services.detection.efficientad_model import efficientad_available
 from app.services.detection.registry import DEFAULT_MODEL, get_model
 
@@ -27,6 +28,44 @@ def test_registry_contains_expected_models():
     ids = known_model_ids()
     assert {"efficient_ad", "dinomaly2", "dlvp_clip", "mock"}.issubset(ids)
     assert DEFAULT_MODEL == "efficient_ad"
+
+
+def test_efficientad_unavailable_reason_branches(monkeypatch, tmp_path):
+    import importlib.util as iu
+
+    # torch 미설치
+    monkeypatch.setattr(iu, "find_spec", lambda name: None)
+    assert eff.efficientad_unavailable_reason() == "torch 미설치"
+
+    # torch 있음 / anomalib 없음
+    monkeypatch.setattr(iu, "find_spec", lambda name: object() if name == "torch" else None)
+    assert eff.efficientad_unavailable_reason() == "anomalib 미설치"
+
+    # torch+anomalib 있음 / 경로 미설정
+    monkeypatch.setattr(iu, "find_spec", lambda name: object())
+    monkeypatch.setattr(eff.runtime_settings, "get", lambda k, d=None: None)
+    assert eff.efficientad_unavailable_reason() == "EFFICIENTAD_MODEL_PATH 미설정"
+
+    # 경로 있으나 파일 없음
+    monkeypatch.setattr(eff.runtime_settings, "get", lambda k, d=None: "/nope/x.pt")
+    assert "체크포인트 파일 없음" in eff.efficientad_unavailable_reason()
+
+    # 파일 존재 → 가용(None)
+    f = tmp_path / "battery_tab.pt"
+    f.write_text("x")
+    monkeypatch.setattr(eff.runtime_settings, "get", lambda k, d=None: str(f))
+    assert eff.efficientad_unavailable_reason() is None
+    assert eff.efficientad_available() is True
+
+
+def test_model_info_exposes_unavailable_reason():
+    # dev(미설치 환경): efficient_ad 는 사유가 있고, mock 은 가용이라 None
+    eff_info = get_model("efficient_ad").info()
+    assert eff_info.available is False
+    assert eff_info.unavailable_reason  # 비어있지 않은 사유 문자열
+    mock_info = get_model("mock").info()
+    assert mock_info.available is True
+    assert mock_info.unavailable_reason is None
 
 
 def test_efficientad_unavailable_in_dev():

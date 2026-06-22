@@ -49,14 +49,23 @@ logger = logging.getLogger(__name__)
 _INFERENCER_CACHE: dict[tuple[str, str], object] = {}
 
 
+def efficientad_unavailable_reason() -> str | None:
+    """EfficientAD가 미가용인 이유(가용하면 None). UI/런처에서 원인 표면화에 사용."""
+    if importlib.util.find_spec("torch") is None:
+        return "torch 미설치"
+    if importlib.util.find_spec("anomalib") is None:
+        return "anomalib 미설치"
+    path = runtime_settings.get("EFFICIENTAD_MODEL_PATH")
+    if not path:
+        return "EFFICIENTAD_MODEL_PATH 미설정"
+    if not os.path.isfile(path):
+        return f"체크포인트 파일 없음: {path}"
+    return None
+
+
 def efficientad_available() -> bool:
     """EfficientAD 추론 가능 여부(torch+anomalib import + 학습 산출물 존재)."""
-    if importlib.util.find_spec("torch") is None:
-        return False
-    if importlib.util.find_spec("anomalib") is None:
-        return False
-    path = runtime_settings.get("EFFICIENTAD_MODEL_PATH")
-    return bool(path and os.path.isfile(path))
+    return efficientad_unavailable_reason() is None
 
 
 def _device() -> str:
@@ -184,6 +193,9 @@ class EfficientAdDetection(DetectionModel):
 
     def is_available(self) -> bool:
         return efficientad_available()
+
+    def unavailable_reason(self) -> str | None:
+        return efficientad_unavailable_reason()
 
     def parameters(self) -> list[ModelParameter]:
         return [
