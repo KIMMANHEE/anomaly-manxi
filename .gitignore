@@ -19,17 +19,36 @@ frontend/dist/
 # Build / runtime artifacts
 *.log
 backend/app/static/
-backend/checkpoints/*.pt
-backend/checkpoints/*.pt
 
-# Deep Learning Models
+# Deep Learning Models / 가중치 (대용량 — 커밋 금지)
 *.pt
 *.pth
 *.ckpt
 *.onnx
 *.engine
+*.safetensors
 
 backend/checkpoints/
+backend/models/          # 학습한 EfficientAD 산출물(model.pt)
+backend/samrefiner/      # 외부 SAMRefiner 클론 + SAM v1 체크포인트(~2.5GB)
+
+# 데이터셋 / 검사·학습 이미지 (대용량 — 커밋 금지)
+backend/datasets/
+backend/data/
+datasets/
+data/
+*.png
+*.jpg
+*.jpeg
+*.bmp
+*.tif
+*.tiff
+*.webp
+# ↑ 이미지는 전역 무시하되, UI/문서용 자산은 아래 경로에 두면 커밋된다(예외).
+#   (*.svg / *.ico 는 애초에 무시하지 않음 — 파비콘·아이콘)
+!frontend/public/**
+!frontend/src/assets/**
+!docs/**
 
 # 런타임 재로딩 설정(체크포인트·디바이스 등) — 환경마다 다르므로 커밋 제외
 backend/runtime_settings.json
