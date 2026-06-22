@@ -36,10 +36,4 @@ class Dinomaly2Detection(_PlannedDetection):
     requires = ("torch", "dinomaly2")
 
 
-class DlvpClipDetection(_PlannedDetection):
-    id = "dlvp_clip"
-    label = "DLVP-CLIP"
-    features = "CLIP 기반 zero-shot(무학습) 이상탐지. 정상 학습 없이 즉시 동작."
-    use_cases = "미등록 신규 품목 즉시 대응(콜드스타트)·학습 데이터가 거의 없을 때 폴백."
-    expected_effects = "무학습 콜드스타트 대응. 픽셀 정밀도는 낮음. pending(지시 시 구현)."
-    requires = ("torch", "open_clip")
+# DLVP-CLIP은 구현되어 `detection/dlvp_clip_model.py`로 이동했다(여기서 제거).

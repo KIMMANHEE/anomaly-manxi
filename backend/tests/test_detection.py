@@ -39,6 +39,26 @@ def test_detect_response_has_diagnostics_field():
     assert "diagnostics" in type(resp).model_fields
 
 
+def test_dlvp_clip_registered_and_gated():
+    # dev(미설치): dlvp_clip 은 레지스트리에 있으나 미가용 → 선택 시 mock 폴백
+    m = get_model("dlvp_clip")
+    assert m.id == "dlvp_clip" and m.status == "implemented"
+    assert m.is_available() is False
+    assert m.unavailable_reason()  # torch/open_clip 미설치 사유
+    resp = run_detection(_img(), _roi(), "dlvp_clip")
+    assert resp.fallback is True and resp.model == "mock"
+
+
+def test_dlvp_clip_exposes_object_name_param():
+    params = get_model("dlvp_clip").parameters()
+    ids = {p.id for p in params}
+    assert "object_name" in ids and "threshold" in ids
+    # 재로딩 파라미터(디바이스/모델)도 노출
+    assert {"DLVP_CLIP_DEVICE", "DLVP_CLIP_MODEL"} & ids
+    for p in params:
+        assert p.description and p.effect
+
+
 def test_efficientad_unavailable_reason_branches(monkeypatch, tmp_path):
     import importlib.util as iu
 

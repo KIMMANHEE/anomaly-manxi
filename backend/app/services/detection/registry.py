@@ -7,19 +7,17 @@ from __future__ import annotations
 
 from app.schemas import DetectModelInfo
 from app.services.detection.base import DetectionModel
+from app.services.detection.dlvp_clip_model import DlvpClipDetection
 from app.services.detection.efficientad_model import EfficientAdDetection
 from app.services.detection.mock_model import MockDetection
-from app.services.detection.planned_models import (
-    Dinomaly2Detection,
-    DlvpClipDetection,
-)
+from app.services.detection.planned_models import Dinomaly2Detection
 
 _MODELS: dict[str, DetectionModel] = {
     m.id: m
     for m in (
         EfficientAdDetection(),
-        Dinomaly2Detection(),
         DlvpClipDetection(),
+        Dinomaly2Detection(),
         MockDetection(),
     )
 }

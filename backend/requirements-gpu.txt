@@ -39,3 +39,12 @@ scipy>=1.10
 #   wget https://dl.fbaipublicfiles.com/segment_anything/sam_vit_h_4b8939.pth
 #   export SAMREFINER_SAM_CHECKPOINT=/path/to/sam_vit_h_4b8939.pth
 #   # 메모리 부족 시 SAMREFINER_MODEL_TYPE=vit_l 또는 vit_b 로 낮춘다.
+
+# 결함 검출(Phase 3c) — DLVP-CLIP: CLIP 기반 zero-shot(무학습). 품목별 학습 불필요.
+# 미설치 시 dlvp_clip은 mock 검출로 폴백한다. 첫 실행 시 CLIP 가중치 자동 다운로드(네트워크 필요).
+#   pip install open-clip-torch        # import open_clip (ViT-L-14-336/openai 사용)
+#   pip install PyWavelets             # 선택(HFD 고주파 강조). 없으면 HFD만 생략하고 동작
+#   export DLVP_CLIP_DEVICE=cuda       # 선택(기본: cuda 가능 시 cuda)
+#   export DLVP_CLIP_MODEL=ViT-L-14-336  # 선택(작은 모델 ViT-B-32 등으로 교체 가능)
+# open-clip-torch>=2.24
+# PyWavelets>=1.4
