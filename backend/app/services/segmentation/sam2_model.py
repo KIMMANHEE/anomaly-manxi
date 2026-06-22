@@ -116,14 +116,23 @@ def _get_generator(cfg: str, ckpt: str, device: str, gen_kwargs: dict | None = N
     return gen
 
 
+def sam2_unavailable_reason() -> str | None:
+    """SAM2가 미가용인 이유(가용하면 None). SAM2/Refiner 공용."""
+    if importlib.util.find_spec("torch") is None:
+        return "torch 미설치"
+    if importlib.util.find_spec("sam2") is None:
+        return "sam2 패키지 미설치"
+    ckpt = runtime_settings.get("SAM2_CHECKPOINT")
+    if not ckpt:
+        return "SAM2_CHECKPOINT 미설정"
+    if not os.path.isfile(ckpt):
+        return f"체크포인트 파일 없음: {ckpt}"
+    return None
+
+
 def sam2_available() -> bool:
     """SAM2 추론 가능 여부(패키지 import + 체크포인트 존재). SAM2/Refiner 공용."""
-    if importlib.util.find_spec("torch") is None:
-        return False
-    if importlib.util.find_spec("sam2") is None:
-        return False
-    ckpt = runtime_settings.get("SAM2_CHECKPOINT")
-    return bool(ckpt and os.path.isfile(ckpt))
+    return sam2_unavailable_reason() is None
 
 
 def generate_sam2_masks(image: Image.Image, max_regions: int, params: dict | None = None):
@@ -213,6 +222,9 @@ class SAM2Segmentation(SegmentationModel):
 
     def is_available(self) -> bool:
         return sam2_available()
+
+    def unavailable_reason(self) -> str | None:
+        return sam2_unavailable_reason()
 
     def parameters(self) -> list[ModelParameter]:
         return sam2_param_specs()

@@ -13,11 +13,12 @@ export default function DetectModelSelector() {
     setDetectModel(id);
     const m = models.find((x) => x.id === id);
     if (!m) return;
+    const reason = m.unavailable_reason ? `: ${m.unavailable_reason}` : "";
     const tag = m.available
       ? ""
       : m.status === "planned"
         ? " (구현 예정 — 검사 시 mock으로 대체됩니다)"
-        : " (미설치 — 검사 시 mock으로 대체됩니다)";
+        : ` (미설치${reason} — 검사 시 mock으로 대체됩니다)`;
     pushMessage({
       role: "assistant",
       content:
@@ -39,7 +40,11 @@ export default function DetectModelSelector() {
       {models.map((m) => (
         <option key={m.id} value={m.id}>
           {m.label}
-          {m.status === "planned" ? " (예정)" : m.available ? "" : " (미설치)"}
+          {m.status === "planned"
+            ? " (예정)"
+            : m.available
+              ? ""
+              : ` (미설치${m.unavailable_reason ? `: ${m.unavailable_reason}` : ""})`}
         </option>
       ))}
     </select>

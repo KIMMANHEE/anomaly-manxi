@@ -39,19 +39,17 @@ if [[ -d "$BK/samrefiner" ]]; then
   export PYTHONPATH="$BK/samrefiner:${PYTHONPATH:-}"
 fi
 
-# 가용성 점검: 파일 존재 여부로 각 모델 on/off 출력
-chk() {  # $1=설명  $2=경로(빈값 가능)
-  if [[ -n "${2:-}" && -f "${2}" ]]; then
-    echo "[run_all] ✓ $1"
-    echo "            $2"
-  else
-    echo "[run_all] ✗ $1 → 미설치/폴백  (${2:-<미설정>})"
-  fi
-}
+# 가용성 점검: 앱이 실제로 판정하는 가용성(미설치 이유 포함)을 그대로 출력 — UI와 100% 일치.
+# (find_spec/isfile만 보므로 torch 적재 없이 가볍다. import 실패 시 조용히 생략하고 서버는 그대로 시작.)
 echo "[run_all] ───────── 모델 가용성 ─────────"
-chk "SAM2 / SAM2Refiner(룰)  [sam2, sam2_refiner]" "$SAM2_CHECKPOINT"
-chk "SAM2Refiner(딥러닝)     [sam2_refiner_dl]" "${SAMREFINER_SAM_CHECKPOINT:-}"
-chk "EfficientAD 검출        [efficient_ad]" "${EFFICIENTAD_MODEL_PATH:-}"
+python - <<'PY' 2>/dev/null || echo "[run_all] (가용성 자동 점검 생략 — /api/segment/models 로 확인)"
+from app.services.segmentation import list_model_infos as seg
+from app.services.detection import list_model_infos as det
+for m in [*seg(), *det()]:
+    mark = "✓" if m.available else "✗"
+    extra = "" if m.available else f"  → {m.unavailable_reason}"
+    print(f"[run_all] {mark} {m.id}{extra}")
+PY
 # EfficientAD 경로가 비었거나 파일이 없으면, 실제 존재하는 .pt 후보를 알려준다.
 if [[ -z "${EFFICIENTAD_MODEL_PATH:-}" || ! -f "${EFFICIENTAD_MODEL_PATH:-}" ]]; then
   cands="$(ls -1 "$BK"/models/*.pt "$BK"/checkpoints/*.pt 2>/dev/null || true)"
