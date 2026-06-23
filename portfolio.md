@@ -48,6 +48,34 @@
 > **선택 의존성 전략**: torch·SAM2·anomalib은 무거운 GPU 의존성이라 `requirements-gpu.txt`로 분리.
 > 없으면 백엔드가 자동으로 mock 분할/검출로 동작 → 개발 PC(GPU 무)에서도 UI·워크플로우 전체를 돌릴 수 있다.
 
+### 핵심 기술 역할
+
+| 기술 | 기능(무엇) | 이 프로젝트에서의 역할 |
+|---|---|---|
+| **React 18** | 상태에 따라 화면을 갱신하는 UI 라이브러리 | 4분할 화면(이미지·채팅·ROI·히트맵)과 패널/버튼 등 **UI 구성** |
+| **TypeScript** | JavaScript에 타입을 더한 언어(컴파일 시 오류 검출) | API 응답·모델 파라미터 구조를 타입으로 고정해 **프런트 안정성** 확보 |
+| **Vite** | 프런트 개발 서버 + 빌드 도구(빠른 핫리로드) | 개발(:5173)·`/api`→백엔드(:8000) **프록시**·배포용 **정적 빌드** |
+| **FastAPI (Python)** | Python 기반 웹 API 프레임워크 | `/api/segment`·`/api/detect` 등 **API 제공** + 분할/검출 모델 **호출·오케스트레이션** |
+| **PyTorch** | GPU 가속 딥러닝 추론 엔진 | SAM2·EfficientAD·DLVP-CLIP 등 **실제 AI 모델 구동(추론)** |
+
+> 한 줄 흐름: **React + TypeScript**(UI) ↔ **Vite**(개발/빌드) ↔ **FastAPI**(API) ↔ **PyTorch**(모델 추론).
+
+### 개발 환경
+
+| 구분 | 내용 |
+|---|---|
+| **언어/런타임** | Python 3.11+ (백엔드) · Node.js 18+ (프런트엔드) |
+| **프런트엔드** | React 18 · TypeScript 5 · Vite 5 · Konva(react-konva) · Zustand |
+| **백엔드** | FastAPI · Uvicorn · Pydantic 2 · NumPy · Pillow |
+| **딥러닝(선택 설치)** | PyTorch 2.x(CUDA) · SAM2 · anomalib 2.x · OpenCLIP · OpenCV |
+| **실행 방식** | 개발: Vite(:5173) ↔ FastAPI(:8000) 프록시 / 배포: 프런트 빌드 → 백엔드 단일 서버 서빙 |
+| **테스트·품질** | pytest(백엔드 단위·API) · `tsc --noEmit`(프런트 타입체크) |
+| **형상관리** | Git · GitHub (브랜치/PR 기반) |
+| **개발 머신** | GPU 무: **mock 모드로 전 기능 개발·시연** / GPU PC(RTX 3090·Ubuntu·CUDA): 실제 모델 추론 검증 |
+
+> 무거운 딥러닝 의존성은 **선택 설치**(`requirements-gpu.txt`)하고 미설치 시 **mock 자동 폴백** → GPU 없이도
+> 전체 워크플로우를 개발·시연할 수 있어 **개발 생산성과 환경 독립성**을 함께 확보했다.
+
 ---
 
 ## 4. 소프트웨어 아키텍처
