@@ -154,3 +154,25 @@ export const emptyRoi = (): Roi => ({
   height: 0,
   points: [],
 });
+
+/** 분할 모델 드롭다운의 프런트 전용 항목: 백엔드 분할 대신 전체 이미지 Rect를 ROI로 둔다. */
+export const ALL_MODEL = "all";
+
+/** 이미지 전체를 덮는 사각형 ROI 세그먼트 1개(네 모서리). 모서리는 마우스로 편집 가능. */
+export const fullImageRoiSegments = (
+  width: number,
+  height: number,
+): SegmentRegion[] => [
+  {
+    id: 1,
+    name: "전체 이미지",
+    is_roi: true,
+    color: "#38bdf8",
+    points: [
+      { x: 0, y: 0 },
+      { x: width, y: 0 },
+      { x: width, y: height },
+      { x: 0, y: height },
+    ],
+  },
+];
