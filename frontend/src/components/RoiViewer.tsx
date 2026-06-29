@@ -25,7 +25,6 @@ import {
 } from "../types";
 import ModelSelector from "./ModelSelector";
 import DetectModelSelector from "./DetectModelSelector";
-import ModelParametersPanel from "./ModelParametersPanel";
 
 type Mode = "select" | "move";
 
@@ -92,8 +91,6 @@ export default function RoiViewer() {
   const htmlImg = useHtmlImage(selected?.url ?? null);
   const { ref: wrapRef, size } = useSize();
   const [mode, setMode] = useState<Mode>("select");
-
-  const [showParams, setShowParams] = useState(false);
 
   const { view, reset, onWheel, onDragEnd } = useZoomPan();
   useEffect(() => {
@@ -257,13 +254,6 @@ export default function RoiViewer() {
           <button className="tool" onClick={reset_} disabled={busy}>
             재분할
           </button>
-          <button
-            className={showParams ? "tool active" : "tool"}
-            onClick={() => setShowParams((v) => !v)}
-            title="모델 파라미터"
-          >
-            ⚙ 파라미터
-          </button>
           <DetectModelSelector />
           <button
             className="tool primary"
@@ -274,8 +264,6 @@ export default function RoiViewer() {
           </button>
         </span>
       </div>
-
-      {showParams && <ModelParametersPanel />}
 
       <div className="stage-wrap" ref={wrapRef}>
         {htmlImg && size.width > 0 && (
