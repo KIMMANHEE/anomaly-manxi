@@ -16,6 +16,11 @@
 - **절대 조건(회귀 금지)**: 변경 과정에서 **프로그램의 기존 모든 기능이 그대로 동작**해야 한다(§G·§H).
 - **이 문서의 산출 기준**: 아래 [A]~[K]를 채우고 결정하면 raw 구현을 **착수**할 수 있다.
 
+> **✅ 결정 확정(2026): Teacher = A안 — 공식 사전학습 teacher 가중치 재사용.**
+> student/AE만 품목별로 학습한다. teacher는 **가중치만 로드(고정)**, 구조·forward·손실·캘리브레이션은
+> 우리 raw torch 코드로 구현. → from-scratch distillation(B안) 관련 자료(WideResNet·ImageNet distillation
+> 절차)는 **불필요**. 남은 핵심 준비물은 **B1 teacher 가중치 + A1 논문 + A2 참조구현**.
+
 ---
 
 ## 1. 재구성 대상 구조 개요 (무엇을 다시 만드는가)
@@ -46,7 +51,7 @@ EfficientAD(WACV 2024, Batzner et al.)의 본체는 세 모듈 + 두 이상맵�
 | A1 | **EfficientAD 원논문**(WACV 2024 / arXiv 2303.14535) + **보충자료** | 아키텍처 표·손실·캘리브레이션·하이퍼파라미터 1차 출처 | **필수** |
 | A2 | **참조 구현 소스** — anomalib `EfficientAd`, 그리고/또는 공식·유명 재현 repo(예: `nelson1425/EfficientAD`) | 논문이 모호한 디테일을 코드로 대조(채널·분위수·전처리) | **필수** |
 | A3 | **Uninformed Students**(Bergmann et al., CVPR 2020) | teacher–student distillation 개념의 전신(teacher 사전학습 이해) | 있으면 좋음 |
-| A4 | **WideResNet** 참조(teacher distillation 소스) | teacher를 from-scratch로 만들 경우에만 | B안일 때 필수 |
+| ~~A4~~ | ~~**WideResNet** 참조(teacher distillation 소스)~~ | ~~teacher를 from-scratch로 만들 경우에만~~ | **A 채택 → 불필요** |
 
 ---
 
@@ -54,8 +59,8 @@ EfficientAD(WACV 2024, Batzner et al.)의 본체는 세 모듈 + 두 이상맵�
 
 | # | 자산 | 설명 | 비고 |
 |---|---|---|---|
-| B1 | **사전학습 teacher 가중치(PDN-S / PDN-M)** | teacher는 ImageNet 특징 distillation 산출물. **재학습은 매우 무거움** → 공식/anomalib 배포 가중치 재사용 권장 | **⭐가장 중요(A안의 핵심)** |
-| B2 | (선택) **WideResNet-101 ImageNet 가중치** | teacher를 **직접 distillation**(B안)할 때만 | B안일 때 |
+| B1 | **사전학습 teacher 가중치(PDN-S / PDN-M)** | teacher는 ImageNet 특징 distillation 산출물. **재학습은 매우 무거움** → 공식/anomalib 배포 가중치 재사용 | **⭐가장 중요(A안 확정 — 남은 단일 필수 자산)** |
+| ~~B2~~ | ~~(선택) WideResNet-101 ImageNet 가중치~~ | ~~teacher를 직접 distillation(B안)할 때만~~ | **A 채택 → 불필요** |
 | B3 | (선택) **기존 anomalib `model.pt`(품목 1개)** | 새 raw 출력의 **회귀 비교 기준**(이상맵·결함 일치도) | 검증용 권장 |
 
 ---
@@ -168,8 +173,8 @@ EfficientAD(WACV 2024, Batzner et al.)의 본체는 세 모듈 + 두 이상맵�
 
 ## 10. [I] 결정 포인트 (착수 전 확정)
 
-1. **Teacher 전략** — **A) 공식 사전학습 teacher 재사용(권장)** vs **B) teacher까지 from-scratch distillation**.
-   A는 B1만 필요·빠름·정확도 보장. B는 A4+ImageNet+distillation 절차 필요(무겁다).
+1. **Teacher 전략** — **✅ A) 공식 사전학습 teacher 재사용 — 확정.** (B안=from-scratch distillation은 폐기)
+   → 필요 자산은 **B1 teacher 가중치**뿐. student/AE만 품목별 학습.
 2. **모델 크기** — PDN-S vs PDN-M 기본값.
 3. **가중치 포맷** — 우리 `state_dict + 캘리브레이션 상수` 단일 `.pt`(권장) / 기존 anomalib 포맷 병행 지원 여부.
 4. **캘리브레이션 노출 범위** — 분위수·임계·맵 가중을 파라미터로 어디까지 열지(자유도 vs 단순성).
@@ -196,7 +201,7 @@ EfficientAD(WACV 2024, Batzner et al.)의 본체는 세 모듈 + 두 이상맵�
 - [ ] **C1 ImageNette** 경로/링크.
 - [ ] (검증) **B3 기존 `model.pt`** 1개.
 - [ ] (있다면) **EfficientAD 분석 PDF**(DLVP-CLIP 때처럼) — 있으면 1차 기준으로 사용.
-- [ ] **§10 결정 5가지**(특히 1. Teacher A/B).
+- [x] **§10 결정 1. Teacher 전략 = A(확정)**. 나머지 결정(모델 크기·가중치 포맷·캘리브레이션 노출·결함 type)은 자료 수령 후 함께 확정.
 
 **내가 확보/처리**
 - [ ] 코드 베이스의 통합 계약·재사용 헬퍼·테스트(이미 파악, `docs/EfficientAD.md`).
@@ -212,7 +217,7 @@ EfficientAD(WACV 2024, Batzner et al.)의 본체는 세 모듈 + 두 이상맵�
 - hard loss 분위수 p_hard(E1), penalty 가중·샘플링(E2).
 - 맵 정규화 분위수 q값·결합 가중(E5/E6).
 - 학습 iteration·lr 스케줄·augmentation(§F).
-- teacher distillation 소스/절차(B안 시).
+- ~~teacher distillation 소스/절차~~ — A 채택으로 해당 없음(teacher는 B1 가중치 로드).
 
 ---
 
