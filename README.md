@@ -303,8 +303,27 @@ ROI를 확정하고 **"확정 & 검사"** 를 누르면 선택된 검출 엔진�
 | 모델 | 상태 | 특징 |
 |---|---|---|
 | **EfficientAD** | 구현(기본) | anomalib student-teacher + AE. 품목당 모델 1개(OCOM), ms급 추론·픽셀 이상맵 |
+| **DLVP-CLIP** | 구현(베이스라인) | OpenCLIP(ViT-L-14-336) zero-shot(무학습). 정상/이상 텍스트 프롬프트(품목명) 유사도 + 윈도우 이상맵(+선택 HFD). 미등록 신규 품목 콜드스타트 |
 | **mock** | 구현 | GPU 없이 워크플로우/측정 검증 |
-| Dinomaly2 / DLVP-CLIP | 예정 | few-shot 다품목 / zero-shot 콜드스타트 |
+| Dinomaly2 | 예정 | few-shot 다품목 |
+
+### DLVP-CLIP zero-shot 검증 (Phase 3c)
+
+품목별 학습 없이 CLIP만으로 동작한다(첫 실행 시 가중치 자동 다운로드, 네트워크 필요). 설치 후
+**실엔진이 도는지(mock 폴백 아님)** 를 한 명령으로 확인한다:
+
+```bash
+pip install open-clip-torch PyWavelets    # PyWavelets는 선택(HFD). GPU venv는 uv pip install
+python -m scripts.verify_dlvp_clip --image <품목이미지.png> --object "metal sheet"
+#  → "✓ 실엔진 실행 (clip-zeroshot)" + 프롬프트/임계 반응이 보이면 실동작.
+#     "✗ mock 폴백"이면 출력된 사유(torch/open_clip 미설치 등)를 따라 설치.
+#  --image 생략 시 합성 정상/이상 쌍으로 (A)실엔진 여부만 확인(실신호는 실이미지 권장).
+export DLVP_CLIP_DEVICE=cuda              # 선택(기본 자동) · UI ⚙ 재로딩 설정에서도 변경 가능
+```
+
+> 가용성은 `GET /api/detect/models`의 `dlvp_clip`가 `available:true`. UI에서는 검출 드롭다운
+> **DLVP-CLIP** 선택 → ⚙ 파라미터의 **품목명**을 대상에 맞게 적은 뒤 "확정 & 검사" → 진단 줄의
+> `판정원천: clip-zeroshot`로 실동작을 확인한다. 국소 정밀도는 coarse(측정 노이지)가 정상 특성이다.
 
 - **ROI = 측정·보고 범위**: 전체(정렬) 이미지에 검출 → 이상맵 → **모델 캘리브레이션 `pred_mask` 우선**(없으면
   `EFFICIENTAD_THRESHOLD`로 임계) → ROI 마스크와 교집합한 결함만 연결요소별 측정.
