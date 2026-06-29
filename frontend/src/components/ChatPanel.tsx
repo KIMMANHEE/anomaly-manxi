@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { postChat } from "../lib/api";
 import { useAppStore } from "../store/useAppStore";
+import ModelParametersPanel from "./ModelParametersPanel";
 
 export default function ChatPanel() {
   const messages = useAppStore((s) => s.messages);
@@ -19,11 +20,24 @@ export default function ChatPanel() {
   const selected = inspectionImages.find((i) => i.id === selectedId) ?? null;
 
   const [text, setText] = useState("");
+  // ⚙ 파라미터 팝오버: 토글(⚙)·✕·Esc로만 여닫고 바깥 클릭으로는 닫지 않는다
+  // (검사 반복 루프에서 "확정 & 검사"를 눌러도 패널이 유지되도록).
+  const [showParams, setShowParams] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
   }, [messages, busy]);
+
+  // Esc로 파라미터 팝오버 닫기
+  useEffect(() => {
+    if (!showParams) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowParams(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showParams]);
 
   const send = async () => {
     const msg = text.trim();
@@ -73,13 +87,36 @@ export default function ChatPanel() {
 
   return (
     <div className="chat-panel">
-      <div className="panel-title">
+      <div className="panel-title chat-title">
         대화
         <span className="toolbar">
+          <button
+            className={showParams ? "tool active" : "tool"}
+            onClick={() => setShowParams((v) => !v)}
+            title="모델 파라미터"
+          >
+            ⚙ 파라미터
+          </button>
           <button className="tool" onClick={onClear} disabled={busy}>
             clear
           </button>
         </span>
+        {showParams && (
+          <div className="params-popover" role="dialog" aria-label="모델 파라미터">
+            <div className="params-popover-head">
+              <span>모델 파라미터</span>
+              <button
+                className="tool"
+                onClick={() => setShowParams(false)}
+                aria-label="닫기"
+                title="닫기 (Esc)"
+              >
+                ✕
+              </button>
+            </div>
+            <ModelParametersPanel />
+          </div>
+        )}
       </div>
       <div className="chat-messages" ref={listRef}>
         {messages.map((m, i) => (

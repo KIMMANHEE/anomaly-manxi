@@ -543,6 +543,47 @@ body {
   overflow-y: auto;
   font-size: 11px;
 }
+
+/* ---------- ⚙ 파라미터 팝오버(대화 패널) ---------- */
+/* 제목 줄을 기준점으로 삼아 ⚙ 버튼 아래에 떠서 채팅 메시지 위에 겹친다(메시지 안 밀림). */
+.chat-title {
+  position: relative;
+}
+.params-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 8px;
+  z-index: 20;
+  width: 360px;
+  max-width: calc(100% - 16px);
+  max-height: 70vh;
+  overflow-y: auto;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+.params-popover-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  font-weight: 600;
+  font-size: 12px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--border);
+}
+/* 팝오버가 카드·스크롤을 담당하므로 내부 패널의 자체 제약을 푼다. */
+.params-popover .params-panel {
+  max-height: none;
+  overflow: visible;
+  border: none;
+  margin: 0;
+  background: transparent;
+}
 .param-section {
   display: flex;
   flex-direction: column;
