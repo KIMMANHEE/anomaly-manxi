@@ -1,4 +1,5 @@
 import { useAppStore } from "../store/useAppStore";
+import { ALL_MODEL } from "../types";
 
 /** ROI 세그멘테이션 모델 선택 + 분할 영역 수 설정. */
 export default function ModelSelector() {
@@ -12,7 +13,16 @@ export default function ModelSelector() {
 
   const onModelChange = (id: string) => {
     if (id === segModel) return;
-    setSegModel(id); // 변경 → RoiViewer가 자동 재분할
+    setSegModel(id); // 변경 → RoiViewer가 자동 재분할(ALL은 전체 Rect 생성)
+    if (id === ALL_MODEL) {
+      pushMessage({
+        role: "assistant",
+        content:
+          "🟦 ALL: 전체 이미지를 ROI(사각형)로 설정했습니다. " +
+          "'선택·편집' 모드에서 네 모서리를 드래그해 범위를 조절한 뒤 '확정 & 검사'를 누르세요.",
+      });
+      return;
+    }
     const m = availableModels.find((x) => x.id === id);
     if (!m) return;
     const reason = m.unavailable_reason ? `: ${m.unavailable_reason}` : "";
@@ -36,10 +46,11 @@ export default function ModelSelector() {
       <select
         className="model-select"
         value={segModel}
-        disabled={busy || availableModels.length === 0}
+        disabled={busy}
         title="세그멘테이션 모델"
         onChange={(e) => onModelChange(e.target.value)}
       >
+        <option value={ALL_MODEL}>ALL (전체 이미지 ROI)</option>
         {availableModels.map((m) => (
           <option key={m.id} value={m.id}>
             {m.label}
@@ -58,7 +69,7 @@ export default function ModelSelector() {
           min={1}
           max={50}
           value={maxRegions}
-          disabled={busy}
+          disabled={busy || segModel === ALL_MODEL}
           onChange={(e) => setMaxRegions(Number(e.target.value))}
         />
       </label>

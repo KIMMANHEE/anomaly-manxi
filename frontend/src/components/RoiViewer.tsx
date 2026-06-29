@@ -18,7 +18,9 @@ import { useSize } from "../lib/useSize";
 import { useZoomPan } from "../lib/useZoomPan";
 import { useAppStore } from "../store/useAppStore";
 import {
+  ALL_MODEL,
   emptyRoi,
+  fullImageRoiSegments,
   type DetectResult,
   type Point,
   type SegmentRegion,
@@ -147,7 +149,13 @@ export default function RoiViewer() {
     const key = `${selected.id}|${segModel}|${maxRegions}`;
     if (lastSegKey.current === key) return;
     lastSegKey.current = key;
-    void runSegment(selected, segModel, maxRegions);
+    if (segModel === ALL_MODEL) {
+      // ALL: 백엔드 분할 없이 전체 이미지 사각형 ROI를 로컬 생성(모서리 마우스 편집)
+      setSegments(fullImageRoiSegments(selected.width, selected.height));
+      selectSegment(1); // 모서리 핸들 즉시 표시(선택·편집 모드)
+    } else {
+      void runSegment(selected, segModel, maxRegions);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected, segModel, maxRegions, roiConfirmed]);
 
@@ -227,7 +235,12 @@ export default function RoiViewer() {
     setStage("await_region");
     setRoiConfirmed(false);
     lastSegKey.current = null; // 동일 키여도 강제 재분할 허용
-    void runSegment(selected, segModel, maxRegions);
+    if (segModel === ALL_MODEL) {
+      setSegments(fullImageRoiSegments(selected.width, selected.height));
+      selectSegment(1);
+    } else {
+      void runSegment(selected, segModel, maxRegions);
+    }
   };
 
   const sel = segments.find((s) => s.id === selectedSegmentId) ?? null;
