@@ -1,13 +1,14 @@
-"""SAM2Refiner — SAM2 분할 + SAMRefiner(ICLR'25) 딥러닝 경계 정밀화.
+"""SAM2Refiner — SAM2 분할 + 학습형/딥러닝 경계 정밀화.
 
-드롭다운에서 선택하는 메인 세그멘테이션 모델(현재 mock 외 유일한 실엔진). 내부적으로
-"SAM2로 거친 마스크 분할 → SAMRefiner로 마스크 경계를 딥러닝 정밀화"를 한 묶음으로
-수행한다. SAM2 추론은 `sam2_model`의 공용 백본 헬퍼를 쓰고, 정밀화는 SAMRefiner
-(SAM v1/HQ-SAM 가이드)로 한다.
+드롭다운에서 선택하는 메인 세그멘테이션 모델(현재 mock 외 유일한 실엔진). "SAM2로 거친 마스크
+분할 → 각 마스크 경계를 정밀화"를 한 묶음으로 수행하되, 정밀화는 **3단 폴백 레인**으로 자동 선택된다:
 
-진짜 SAM2Refiner(Alibaba, ICCV 2025)는 소스 비공개라, 동일 목적의 공개 오픈소스 SAMRefiner를
-substitute로 사용한다. SAMRefiner/체크포인트가 설치돼 있지 않으면, 추가 모델 없이 동작하는
-**룰베이스(OpenCV 가이디드 필터) 정밀화로 자동 폴백**해 항상 결과를 낸다.
+  1) **학습형 SAM2Refiner(재구성)** — 진짜 SAM2Refiner(Alibaba, ICCV'25, arXiv 2502.09660)의 학습
+     모듈(LA/PR/MR)을 raw torch로 재구현·직접 학습한 가중치. `SAM2REFINER_TRAINED_CHECKPOINT`가 있으면 최우선.
+  2) **SAMRefiner(substitute, 딥러닝)** — 공개 오픈소스(linyq2117/samrefiner) training-free 정밀화.
+  3) **룰베이스(OpenCV 가이디드 필터)** — 추가 모델 없이 항상 동작하는 최종 폴백.
+
+상위 레인이 미설치/런타임 오류면 다음 레인으로 self-degrade해 항상 결과를 낸다.
 """
 from __future__ import annotations
 
@@ -28,6 +29,10 @@ from app.services.segmentation.sam2_model import (
     sam2_unavailable_reason,
 )
 from app.services.segmentation.samrefiner import run_samrefiner, samrefiner_available
+from app.services.segmentation.sam2refiner_net import (
+    run_trained_sam2refiner,
+    trained_available,
+)
 
 
 def guided_param_specs() -> list[ModelParameter]:
@@ -44,6 +49,37 @@ def guided_param_specs() -> list[ModelParameter]:
             default=0.001, min=0.0001, max=0.1, step=0.0001,
             description="가이디드 필터 평활 강도(eps).",
             effect="↑ 더 매끄럽지만 디테일 손실 / ↓ 에지 디테일 보존, 잡음 민감.",
+        ),
+    ]
+
+
+def _trained_param_specs() -> list[ModelParameter]:
+    """학습형 SAM2Refiner(재구성) 레인 파라미터 — 최우선 정밀화."""
+    return [
+        ModelParameter(
+            id="trained_threshold", label="학습형 임계", group="정밀화(학습형)",
+            default=0.5, min=0.05, max=0.95, step=0.05,
+            description="학습형 SAM2Refiner 마스크 확률 임계(sigmoid 후).",
+            effect="↑ 확실한 영역만(작아짐) / ↓ 더 넓게 포함.",
+        ),
+        ModelParameter(
+            id="SAM2REFINER_TRAINED_CHECKPOINT", label="학습 가중치(.pt)", type="text",
+            scope="reload", group="학습형 SAM2Refiner(재로딩)",
+            default=runtime_settings.get("SAM2REFINER_TRAINED_CHECKPOINT") or "",
+            description="우리가 학습한 SAM2Refiner 가중치(.pt) 경로. 있으면 최우선 정밀화 레인.",
+            effect="설정 시 학습형 정밀화 사용 / 비우면 SAMRefiner→룰베이스로 폴백.",
+        ),
+        ModelParameter(
+            id="SAM2REFINER_TRAINED_DEVICE", label="학습형 디바이스", type="select",
+            scope="reload", group="학습형 SAM2Refiner(재로딩)",
+            default=runtime_settings.get("SAM2REFINER_TRAINED_DEVICE") or "",
+            options=[
+                {"label": "자동(SAM2 따름)", "value": ""},
+                {"label": "cuda", "value": "cuda"},
+                {"label": "cpu", "value": "cpu"},
+            ],
+            description="추론 디바이스(빈 값=SAM2_DEVICE 또는 자동).",
+            effect="cuda=빠름(VRAM 필요) / cpu=느림.",
         ),
     ]
 
@@ -168,20 +204,27 @@ class SAM2RefinerSegmentation(SegmentationModel):
 
     def refinement_note(self) -> str:
         # segment() 직후라면 그때 '실제로' 적용된 레인을 반환(런타임 폴백까지 정확히 표면화).
-        # 아직 실행 전이면 설정(의존성+체크포인트) 기준 예측을 반환한다.
+        # 아직 실행 전이면 설정(의존성+체크포인트) 기준 예측을 반환한다(레인 우선순위대로).
         if self._last_refinement:
             return self._last_refinement
+        if trained_available():
+            return "학습형 SAM2Refiner(재구성) 정밀화 적용 예정"
         if samrefiner_available():
-            return "SAMRefiner 딥러닝 정밀화 적용"
-        return "SAMRefiner 미설치 → 룰베이스 정밀화로 폴백"
+            return "SAMRefiner(substitute) 딥러닝 정밀화 적용 예정"
+        return "딥러닝 정밀화기 미설치 → 룰베이스 정밀화로 폴백"
 
     def comparison_report(self) -> str | None:
         # 딥러닝이 실제로 적용됐을 때만 룰베이스 대비 IoU 비교를 채팅에 함께 보여준다.
         return self._last_comparison
 
     def parameters(self) -> list[ModelParameter]:
-        # SAM2 분할 + 딥러닝 정밀화 + (폴백 시) 룰베이스 가이디드 노브.
-        return sam2_param_specs() + _samrefiner_param_specs() + guided_param_specs()
+        # SAM2 분할 + 학습형/딥러닝 정밀화 + (폴백 시) 룰베이스 가이디드 노브.
+        return (
+            sam2_param_specs()
+            + _trained_param_specs()
+            + _samrefiner_param_specs()
+            + guided_param_specs()
+        )
 
     def segment(
         self, image: Image.Image, max_regions: int, params: dict | None = None
@@ -198,21 +241,40 @@ class SAM2RefinerSegmentation(SegmentationModel):
         gamma = pget(params, "gamma", None, float)
         radius = pget(params, "guided_radius", None, int)
         eps = pget(params, "guided_eps", None, float)
+        threshold = pget(params, "trained_threshold", 0.5, float)
 
         self._last_comparison = None
-        if samrefiner_available():
+        refined = None
+
+        # 레인 1: 학습형 SAM2Refiner(재구성) — 가중치 있으면 최우선
+        if trained_available():
+            try:
+                refined = run_trained_sam2refiner(infer_arr, init, threshold)
+                self._last_refinement = "학습형 SAM2Refiner(재구성) 정밀화 적용"
+                self._last_comparison = _compare_lanes(init, refined, infer_arr)
+            except Exception:  # 학습형 실패 → 다음 레인으로 폴백(원인은 로그)
+                logger.exception("학습형 SAM2Refiner 실패 → SAMRefiner/룰베이스 폴백")
+                refined = None
+
+        # 레인 2: SAMRefiner(substitute, 딥러닝)
+        if refined is None and samrefiner_available():
             try:
                 refined = run_samrefiner(infer_arr, init, iters, strength, gamma)
-                self._last_refinement = "SAMRefiner 딥러닝 정밀화 적용"
+                self._last_refinement = "SAMRefiner(substitute) 딥러닝 정밀화 적용"
                 self._last_comparison = _compare_lanes(init, refined, infer_arr)
             except Exception:  # 딥러닝 정밀화 실패 → 룰베이스 폴백(원인은 로그)
                 logger.exception("SAMRefiner 정밀화 실패 → 룰베이스 폴백")
-                refined = [refine_mask_edges(m, infer_arr, radius, eps) for m in init]
-                self._last_refinement = "SAMRefiner 런타임 오류 → 룰베이스 정밀화로 폴백(서버 로그 참조)"
-        else:
-            logger.warning("SAMRefiner 미설치 → 룰베이스 정밀화로 폴백(sam2_refiner)")
+                refined = None
+
+        # 레인 3: 룰베이스(OpenCV) — 항상 동작하는 최종 폴백
+        if refined is None:
             refined = [refine_mask_edges(m, infer_arr, radius, eps) for m in init]
-            self._last_refinement = "SAMRefiner 미설치 → 룰베이스 정밀화로 폴백"
+            deep_existed = trained_available() or samrefiner_available()
+            self._last_refinement = (
+                "딥러닝 정밀화 런타임 오류 → 룰베이스 정밀화로 폴백(서버 로그 참조)"
+                if deep_existed
+                else "딥러닝 정밀화기 미설치 → 룰베이스 정밀화로 폴백"
+            )
 
         segments: list[SegmentRegion] = []
         for i, mask in enumerate(refined):

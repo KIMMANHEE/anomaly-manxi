@@ -8,6 +8,10 @@
 > 정책 변경(이번 작업): 단독 **SAM2**·**SAM2Refiner(룰베이스)**·**SAM3**·**EdgeSAM** 드롭다운 모델은
 > 제거됐다. 현재 세그멘테이션 실엔진은 **SAM2Refiner 하나**이며(+ 폴백용 mock), SAM2는
 > 이 모델의 "1단계 분할 백본"으로만 남는다.
+>
+> 🔭 **진짜 SAM2Refiner(Alibaba, ICCV 2025) 재구성 진행 중** — §1~9는 현재의 SAMRefiner *substitute*
+> 구현을 설명한다. 진짜 논문 알고리즘(학습형 LA/PR/MR)을 raw torch로 재구현·직접 학습하는 작업은
+> **§13(Phase 1: MR)** 에 정리했다. 정밀화는 이제 **학습형 → SAMRefiner → 룰베이스**의 3단 폴백 레인이다.
 
 ---
 
@@ -299,3 +303,73 @@ sam2refiner_dl/
 | `backend/scripts/bench_segment.py` | 분할 성능 벤치마크 |
 
 *근거: 소스코드 기반 분석. 원 설계 의도는 `docs/기획서.md`의 세그멘테이션 절, ROI 원칙은 §9.2 참고.*
+
+---
+
+## 13. 진짜 SAM2Refiner 재구성 (학습형) — Phase 1: MR
+
+> 논문: **"Towards Fine-grained Interactive Segmentation in Images and Videos"** (Yao et al.,
+> Alibaba Tongyi Lab, **ICCV 2025**, arXiv **2502.09660**). 공식 코드·가중치 **비공개** →
+> 논문 + **HQ-SAM**(SysCV/sam-hq) 참조로 raw torch 재구현하고 **직접 학습**한다.
+
+### 13.1 진짜 모델 구조 (FROZEN SAM2 + 학습 3모듈)
+
+SAM2 파라미터를 **동결**하고 그 위에 학습 모듈을 얹어, (clicks/box/**coarse-mask**) 프롬프트로
+**1024² fine 마스크**를 만드는 **interactive·학습형** 모델(현재 substitute의 training-free 후처리와 다름).
+
+- **LA (Localization Augment)** [Phase 2]: 입력 2×2 4분할→업샘플→원본과 배치로 SAM2 encoder→
+  global(F1)/local(F2..F5) 분리, multi-granularity avg pool(RF 2/4/8)→global-local cross-attn으로 정밀화.
+- **PR (Prompt Retargeting)** [Phase 3]: 변형 RFB(1×n+n×1, n=3/5/7)→3채널 dense prompt map(±click/mask)→
+  dense prompt encoder→retargeting(self/cross-attn) 으로 프롬프트 민감도 강화.
+- **MR (Mask Refinement)** [**Phase 1 ✓**]: object embedding + SAM2 multi-scale(256/128/64)를 UNet 융합→
+  transposed conv ×2→1024² mask→입력 저수준 feature 가산→conv→최종 분할맵.
+- **학습**: BCE+Dice + 3 decoder block **중간 supervision**. `L = (BCE+Dice)_final + 0.3·Σ(BCE+Dice)_i`.
+
+**Ablation(평균 mIoU/mBIoU)**: SAM2 78.5/71.5 → LA만 85.0/67.4 → **LA+MR 92.7/88.3** → 전체 93.1/88.9.
+→ MR이 경계(mBIoU) 최대 기여. 우리 자동-마스크 정제엔 **MR이 가장 직접 유효**라 Phase 1로 선정.
+
+### 13.2 단계 계획 (A — 단계적, 최종 joint = 논문 완전 재현)
+
+`Phase 1(MR)` → `Phase 2(LA, +MR)` → `Phase 3(PR)` → `Phase 4(LA+PR+MR joint, 논문 20ep)`. 각 단계
+독립 학습·검증(ablation 수치 재현)으로 구현 정합성을 수치로 확인하며 올라간다. 최종 도착지는 논문 전체 모델.
+
+### 13.3 코드 구조 (신규 `sam2refiner_net/`)
+
+| 파일 | 역할 |
+|---|---|
+| `sam2refiner_net/io.py` | 단일 `.pt`(학습 모듈만) 저장/로드 + **dev-safe 게이트** `trained_unavailable_reason()`(torch import 없이) |
+| `sam2refiner_net/sam2_features.py` | FROZEN SAM2 래퍼: `set_image`(multi-scale feature 캐시)·`decode_with_mask`(coarse-mask 프롬프트→object embedding) ★SAM2 버전별 검증 |
+| `sam2refiner_net/modules.py` | `MaskRefinement`(UNet, 중간 supervision) ✓ · `RFB` · `LocalizationAugment`/`PromptRetargeting`(Phase 2/3 골격) |
+| `sam2refiner_net/net.py` | `SAM2RefinerNet`: SAM2(frozen)+활성 모듈 조립, `refine(rgb, coarse_mask)`→1024² 로짓, 학습 모듈만 state_dict |
+| `sam2refiner_net/infer.py` | `run_trained_sam2refiner(infer_arr, init_masks)` 통합 contract(infer 해상도 bool, 같은 순서/개수) + `_NET_CACHE` |
+| `sam2refiner_net/train.py` | HQSeg-44K 사전학습→자체 품목 파인튜닝, coarse-mask 합성, BCE+Dice+중간 supervision |
+| `backend/scripts/train_sam2refiner.py` | 학습 CLI(`--image-dir/--mask-dir/--out/--init-from`) |
+| `backend/scripts/verify_sam2refiner.py` | 게이트·forward shape·소규모 오버핏 검증(dev는 게이트만) |
+
+**통합**: `sam2refiner_model.segment()`가 정밀화를 **3단 레인**으로 선택 —
+학습형(`trained_available()`) → SAMRefiner(`samrefiner_available()`) → 룰베이스(`refine_mask_edges`).
+상위 레인 미설치/오류 시 다음으로 self-degrade. 현 자동 N-ROI 워크플로우·좌표계 그대로 유지.
+
+**재로딩 키**(UI ⚙ 파라미터 / `/api/settings`): `SAM2REFINER_TRAINED_CHECKPOINT`(학습 .pt 경로),
+`SAM2REFINER_TRAINED_DEVICE`. `runtime_settings.RELOAD_KEYS`+`flush_caches()` 등록(설정 시 캐시 재적재).
+
+### 13.4 학습·데이터 절차 (GPU PC)
+
+1. **공개 레포 클론**(GPU PC): `SysCV/sam-hq`(참조 구현), `facebookresearch/sam2`(기설치), `GOATmessi8/RFBNet`(RFB 참조).
+2. **데이터**: HQSeg-44K(6개 데이터셋 조립: DIS5K/ThinObject5K/FSS-1000/ECSSD/MSRA-10K/COIFT·HRSOD)로 사전학습 →
+   자체 품목 정상/결함 이미지 + GT 마스크로 파인튜닝.
+3. **사전학습**: `python -m scripts.train_sam2refiner --image-dir <img> --mask-dir <gt> --out models/sam2refiner_pretrain.pt --epochs 20`
+4. **파인튜닝**: `--init-from models/sam2refiner_pretrain.pt`로 이어 학습.
+5. **적용**: `SAM2REFINER_TRAINED_CHECKPOINT`를 산출물로 설정(UI 재로딩 또는 env) → 검출 시 학습형 레인 자동 사용.
+6. **검증**: `python -m scripts.verify_sam2refiner --image a.png --mask a_gt.png`(forward shape·오버핏 손실 감소).
+
+### 13.5 현재 상태 / 남은 일
+
+- ✅ Phase 1 스캐폴드(io/sam2_features/modules-MR/net/infer/train) + 3단 폴백 통합 + 재로딩 키 + dev 테스트.
+- ⏳ **GPU PC 검증 필요**(이 sandbox는 torch/sam2 없음·github 클론 차단): `sam2_features`의 SAM2 내부 API
+  (`_prepare_backbone_features`/mask decoder 시그니처)·MR feature 채널 정합을 설치 버전에 맞춰 확정.
+- ⏳ HQSeg-44K 조립 → 사전학습 → 자체 품목 파인튜닝 → ablation(MR) 수치 확인.
+- ⏳ Phase 2(LA)·Phase 3(PR)·Phase 4(joint) 순차 진행 → 논문 완전 재현.
+
+> ★ 표식: `sam2_features.py`/`modules.py`의 "GPU PC 검증" 주석은 SAM2 설치 버전에 맞춘 shape/시그니처
+> 확정 지점이다. dev에선 지연 import + 게이트로 **import만으로 크래시하지 않으며** 미설치 시 기존 레인으로 폴백한다.
