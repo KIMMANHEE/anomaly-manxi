@@ -398,18 +398,25 @@ SAM2 파라미터를 **동결**하고 그 위에 학습 모듈을 얹어, (click
 학습한다. 이 정밀 GT가 정밀화기 품질의 핵심이라, 제품별 학습 없이 **zero-shot**으로 일반화된다.
 
 절차:
-1. **다운로드**(GPU PC) — HF `Y2G/44k` 또는 HQ-SAM `train/README.md`의 HQSeg-44K 링크. 6개 구성 데이터셋이
-   중첩 폴더(보통 `im/`·`gt/`)로 들어있다. **시작은 부분집합 권장**(DIS5K-TR + ThinObject5K = 가장 정밀, 다운로드↓).
-2. **페어링** — `train._list_pairs`가 image-dir/mask-dir를 **재귀 탐색**해 stem으로 (이미지, 마스크) 매칭한다.
-   같은 root를 양쪽에 줘도 됨(이미지=jpg, 마스크=png 구분). 예:
+1. **다운로드**(GPU PC) — HF `sam-hq-team/sam-hq-training`의 `data/`(DIS5K.zip·cascade_psp.zip·
+   thin_object_detection.zip, ~7.3GB). `hf download sam-hq-team/sam-hq-training --include "data/*.zip"
+   --local-dir datasets/HQSeg44K_raw` → 압축 해제. 데이터셋마다 폴더 규칙이 다름(DIS5K=im/gt,
+   ThinObject5K=images_train/masks_train, HRSOD=images/masks_max255, cascade_psp=평면 jpg+png …).
+2. **정리(prepare)** — 폴더 규칙 차이·데이터셋 간 파일명 충돌을 해결해 평면 (images/, masks/)로 묶는다:
    ```
-   python -m scripts.train_sam2refiner --image-dir <HQSeg루트> --mask-dir <HQSeg루트> \
+   python -m scripts.prepare_hqseg --data-root datasets/HQSeg44K_raw/data --out datasets/HQSeg44K
+   # → 데이터셋별 pair 수 출력 + datasets/HQSeg44K/{images,masks}/<ds>__<stem>.{jpg,png} (심볼릭 링크)
+   ```
+3. **학습** — 정리된 평면 폴더로:
+   ```
+   # 먼저 소규모 검증: --max-pairs 50 --epochs 2 로 loss 수렴 확인
+   python -m scripts.train_sam2refiner \
+     --image-dir datasets/HQSeg44K/images --mask-dir datasets/HQSeg44K/masks \
      --out models/sam2refiner_hqseg.pt --epochs 20
-   # (먼저 소규모 검증: --max-pairs 50 --epochs 2 로 loss 수렴 확인)
    ```
-3. **적용(zero-shot)** — UI ⚙ 파라미터 "학습형 SAM2Refiner(재로딩)"에서 `SAM2REFINER_TRAINED_CHECKPOINT`를
+4. **적용(zero-shot)** — UI ⚙ 파라미터 "학습형 SAM2Refiner(재로딩)"에서 `SAM2REFINER_TRAINED_CHECKPOINT`를
    `models/sam2refiner_hqseg.pt`로 설정 → **제품 이미지 검출 시 학습형 레인이 자동 적용**(제품 GT·학습 불필요).
-4. **(선택) 제품 파인튜닝** — 나중에 제품 정밀 GT가 생기면 `--init-from models/sam2refiner_hqseg.pt`로 이어 학습.
+5. **(선택) 제품 파인튜닝** — 나중에 제품 정밀 GT가 생기면 `--init-from models/sam2refiner_hqseg.pt`로 이어 학습.
 
 > 단일 RTX3090 메모리: 1024² + SAM2-L은 무겁다. `--accum`으로 유효배치 조절, 부족하면 hiera_b+ 백본 고려.
 
