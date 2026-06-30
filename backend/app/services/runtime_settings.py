@@ -24,6 +24,8 @@ RELOAD_KEYS: tuple[str, ...] = (
     "SAMREFINER_MODEL_TYPE",
     "SAMREFINER_DEVICE",
     "SAMREFINER_USE_HQ",
+    "SAM2REFINER_TRAINED_CHECKPOINT",
+    "SAM2REFINER_TRAINED_DEVICE",
     "EFFICIENTAD_MODEL_PATH",
     "EFFICIENTAD_DEVICE",
     "DLVP_CLIP_DEVICE",
@@ -121,6 +123,12 @@ def flush_caches() -> None:
         from app.services.segmentation.samrefiner import _SAM_CACHE
 
         _SAM_CACHE.clear()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from app.services.segmentation.sam2refiner_net.infer import _NET_CACHE
+
+        _NET_CACHE.clear()
     except Exception:  # noqa: BLE001
         pass
     try:
