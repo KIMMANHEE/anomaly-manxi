@@ -364,9 +364,11 @@ SAM2 파라미터를 **동결**하고 그 위에 학습 모듈을 얹어, (click
    - **GT 마스크 제작** — GT는 자동분할보다 **정밀**해야 한다(거친 마스크를 베끼면 무의미). `annotate_masks.py`로
      SAM2 인터랙티브(박스/클릭) 마스크를 만들고 필요시 편집기로 보정한다:
      ```
-     # 박스 모드(단일·안정): python -m scripts.annotate_masks --image a.png --box "x,y,w,h" --out-dir datasets/item/masks
-     # 클릭 모드(폴더·GUI):   python -m scripts.annotate_masks --image-dir datasets/item/images --out-dir datasets/item/masks
+     # 단일 박스       : python -m scripts.annotate_masks --image a.png --box "x,y,w,h" --out-dir datasets/item/masks
+     # 폴더 일괄 박스   : python -m scripts.annotate_masks --image-dir <imgs> --box "x,y,w,h" --out-dir datasets/item/masks  (객체 위치 일정할 때 빠름)
+     # 폴더 클릭(GUI)   : python -m scripts.annotate_masks --image-dir <imgs> --out-dir datasets/item/masks
      ```
+     `--box "x,y,w,h"` = 좌상단(x,y)에서 너비 w·높이 h 사각형(객체를 넉넉히 감싸면 SAM2가 내부 경계를 찾음).
      출력: `out-dir/<stem>.png`(0/255) + `out-dir/preview/<stem>.png`(경계 오버레이 확인용).
 2. **소규모 학습(파이프라인 검증)** — 몇 장만으로 loss 수렴 확인:
    ```
