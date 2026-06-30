@@ -87,6 +87,37 @@ def _run_box(image_path: str, box_str: str, out_dir: str, device: str) -> None:
     print(f"  미리보기: {os.path.join(out_dir, 'preview', stem + '.png')} — 경계 확인 후 부족하면 박스 조정/편집기 보정.")
 
 
+def _run_box_dir(image_dir: str, box_str: str, out_dir: str, device: str) -> None:
+    """같은 박스를 폴더 전체에 일괄 적용(카메라 고정·객체 위치 일정할 때 빠름)."""
+    import cv2
+
+    try:
+        box = [int(float(v)) for v in box_str.split(",")]
+        assert len(box) == 4
+    except Exception:
+        print(f"✗ --box 형식 오류: {box_str!r} → 'x,y,w,h' 형식이어야 합니다.")
+        return
+    images = [p for p in sorted(glob(os.path.join(image_dir, "*"))) if p.lower().endswith(_IMG_EXT)]
+    if not images:
+        print(f"✗ 이미지 없음: {image_dir}")
+        return
+    predictor = _build_predictor(device)
+    done = 0
+    for ip in images:
+        stem = os.path.splitext(os.path.basename(ip))[0]
+        raw = cv2.imread(ip)
+        if raw is None:
+            print(f"  - 스킵(읽기 실패): {ip}")
+            continue
+        rgb = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
+        mask = _predict_box(predictor, rgb, box)
+        _save_mask(mask, rgb, out_dir, stem)
+        done += 1
+    print(f"✓ {done}/{len(images)}장 마스크 생성 → {out_dir}")
+    print(f"  미리보기 폴더({os.path.join(out_dir, 'preview')})에서 경계를 확인하고,")
+    print("  박스가 안 맞는 이미지는 클릭 모드(--image-dir만)로 개별 보정하거나 편집기로 수정하세요.")
+
+
 def _run_interactive(image_dir: str, out_dir: str, device: str) -> None:
     import matplotlib
 
@@ -209,13 +240,17 @@ def main() -> None:
         "cuda" if torch.cuda.is_available() else "cpu"
     )
 
-    if args.image and args.box:
-        _run_box(args.image, args.box, args.out_dir, device)
+    if args.image_dir and args.box:
+        _run_box_dir(args.image_dir, args.box, args.out_dir, device)  # 폴더 일괄 박스
+    elif args.image and args.box:
+        _run_box(args.image, args.box, args.out_dir, device)          # 단일 박스
     elif args.image_dir:
-        _run_interactive(args.image_dir, args.out_dir, device)
+        _run_interactive(args.image_dir, args.out_dir, device)        # 폴더 클릭
     else:
-        print("사용법: 박스 모드 `--image a.png --box 'x,y,w,h' --out-dir <dir>` "
-              "또는 클릭 모드 `--image-dir <dir> --out-dir <dir>`.")
+        print("사용법:")
+        print("  단일 박스   : --image a.png --box 'x,y,w,h' --out-dir <dir>")
+        print("  폴더 일괄박스: --image-dir <dir> --box 'x,y,w,h' --out-dir <dir>  (객체 위치 일정할 때)")
+        print("  폴더 클릭   : --image-dir <dir> --out-dir <dir>")
 
 
 if __name__ == "__main__":
