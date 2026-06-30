@@ -190,6 +190,7 @@ def train_efficientad(
     )
 
     # teacher 채널 mean/std(학습 전, 1회)
+    logger.info("[train] teacher 채널 mean/std 산출 중(train 정상셋)…")
     mean, std = _teacher_channel_mean_std(net, train_loader, device)
     net.mean.copy_(mean)
     net.std.copy_(std)
@@ -207,6 +208,7 @@ def train_efficientad(
     train_it = _infinite(train_loader)
     penalty_it = _infinite(penalty_loader)
 
+    logger.info("[train] 학습 시작: %d steps (device=%s, size=%s)", iterations, device, model_size)
     net.train()
     for step in range(iterations):
         batch = next(train_it).to(device)
@@ -224,6 +226,7 @@ def train_efficientad(
             )
 
     # 분위수 캘리브레이션(검증 정상셋)
+    logger.info("[train] 분위수 캘리브레이션 중(검증 정상셋, a=%.3f b=%.3f)…", quantile_a, quantile_b)
     net.eval()
     q = _map_norm_quantiles(net, val_loader, device, quantile_a, quantile_b)
     net.qa_st.copy_(q["qa_st"])
