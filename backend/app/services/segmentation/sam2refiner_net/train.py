@@ -176,6 +176,10 @@ def train_sam2refiner(
             opt.step()
             opt.zero_grad()
 
+        # 에폭마다 체크포인트 저장(긴 학습이 중간에 끊겨도 직전 에폭까지 보존 + --init-from으로 재개).
+        save_sam2refiner(net, out, image_size)
+        logger.info("epoch %d 완료 → 체크포인트 저장: %s", epoch, out)
+
     save_sam2refiner(net, out, image_size)
     logger.info("학습 완료 → 저장: %s", out)
     return out
