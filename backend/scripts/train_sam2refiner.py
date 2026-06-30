@@ -35,6 +35,7 @@ def main() -> None:
     ap.add_argument("--device", default=None)
     ap.add_argument("--init-from", default=None, help="사전학습 .pt에서 이어 학습(파인튜닝)")
     ap.add_argument("--max-pairs", type=int, default=None, help="디버그: 학습 쌍 상한")
+    ap.add_argument("--log-every", type=int, default=50, help="loss 로그 주기(step). 본 학습은 500 권장")
     args = ap.parse_args()
 
     out = train_sam2refiner(
@@ -48,6 +49,7 @@ def main() -> None:
         device=args.device,
         init_from=args.init_from,
         max_pairs=args.max_pairs,
+        log_every=args.log_every,
     )
     print(f"✓ 저장: {out}")
 

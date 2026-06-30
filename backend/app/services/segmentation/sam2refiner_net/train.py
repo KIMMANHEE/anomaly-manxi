@@ -91,6 +91,7 @@ def train_sam2refiner(
     on_step=None,
     should_stop=None,
     max_pairs: int | None = None,
+    log_every: int = 50,
 ) -> str:
     """학습 모듈(Phase1: MR)을 학습하고 단일 .pt로 저장. 반환: out 경로.
 
@@ -125,6 +126,7 @@ def train_sam2refiner(
 
     rng = np.random.default_rng(0)
     step = 0
+    loss_ema: float | None = None  # 노이즈 완화용 지수이동평균(추세 가시화)
     opt = None  # 첫 forward로 모듈 생성된 뒤 옵티마이저 구성
     for epoch in range(epochs):
         order = rng.permutation(len(pairs))
@@ -162,10 +164,13 @@ def train_sam2refiner(
                 opt_accum = 0
 
             step += 1
+            lval = float(loss.detach().cpu())
+            loss_ema = lval if loss_ema is None else 0.9 * loss_ema + 0.1 * lval
             if on_step and step % 20 == 0:
-                on_step(step, float(loss.detach().cpu()), epoch)
-            if step % 100 == 0:
-                logger.info("epoch %d step %d loss %.4f", epoch, step, float(loss.detach().cpu()))
+                on_step(step, lval, epoch)
+            if step % log_every == 0:
+                # EMA가 줄면 학습 정상(개별 loss는 이미지마다 들쭉날쭉).
+                logger.info("epoch %d step %d loss %.4f (ema %.4f)", epoch, step, lval, loss_ema)
 
         if opt is not None and opt_accum > 0:  # epoch 끝 잔여 grad flush
             opt.step()
