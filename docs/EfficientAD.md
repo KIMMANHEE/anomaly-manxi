@@ -1,17 +1,18 @@
-# EfficientAD — 기능·구현 명세 (재구성 핸드오프)
+# EfficientAD — 기능·구현 명세 (raw torch 재구현)
 
-> 목적: 현재 구현된 **EfficientAD**(`backend/app/services/detection/efficientad_model.py` +
-> 학습 `scripts/train_efficientad.py`)이 **무엇을 제공하는지 / 어떻게 만들어졌는지(라이브러리·알고리즘) /
-> 어디에 끼워져 있는지**를 한 문서로 정리한다. 이 문서를 기준으로 **raw code 기반 재구성(자유도·확장성
-> 강화)** 을 진행한다. 코드 근거는 `파일:심볼`로 표기한다.
+> 목적: 현재 구현된 **EfficientAD**가 **무엇을 제공하는지 / 어떻게 만들어졌는지(라이브러리·알고리즘) /
+> 어디에 끼워져 있는지**를 한 문서로 정리한다. **모델 본체(teacher–student PDN + autoencoder)는
+> anomalib 의존 없이 순수 torch로 재구현**되었다(자유도·확장성). 코드 근거는 `파일:심볼`로 표기한다.
 >
-> (동일 포맷의 자매 문서: `docs/DLVP-CLIP.md` — zero-shot 콜드스타트 엔진)
+> 핵심 파일: `backend/app/services/detection/efficientad/`(모델 코어) + `efficientad_model.py`(엔진 래퍼) +
+> `scripts/train_efficientad.py`(raw 학습). 자매 문서: `docs/DLVP-CLIP.md`(zero-shot 콜드스타트 엔진).
+> 재구성 준비·결정 이력은 `docs/EfficientAD-raw재구성-요구사항.md`.
 
 ---
 
 ## 1. 한 줄 정의 / 역할
 
-**anomalib EfficientAD를 백엔드로 쓰는 품목별 학습형(student-teacher + AE) 결함 검출 엔진.**
+**raw torch로 재구현한 품목별 학습형(student-teacher + autoencoder) 결함 검출 엔진(anomalib 비의존).**
 **품목당 모델 1개(OCOM)** 로 정상 이미지를 학습(enrollment)해 두면, **ms급 추론**으로 픽셀 단위 이상맵을
 산출한다. 레지스트리의 **기본(1순위) 검출 엔진**(`DEFAULT_MODEL="efficient_ad"`).
 
@@ -25,16 +26,16 @@
 
 | 기능 | 설명 | 근거 |
 |---|---|---|
-| **학습형 이상탐지** | 품목 정상 이미지로 EfficientAD 1개 학습 → torch 산출물 추론 | `train_efficientad.py`, `_get_inferencer` |
-| **픽셀 이상맵** | anomalib `anomaly_map`(분위수 정규화된 픽셀 점수) 추출 | `_extract_anomaly_map` |
-| **캘리브레이션 마스크 우선** | 모델 보정 `pred_mask`를 신뢰, 없을 때만 임계 폴백 | `_extract_pred_mask`, `detect()` |
-| **ROI 교집합 측정** | 전체 이미지 추론 후 ROI와 교집합한 결함만 연결요소별 측정 | `_roi_mask`, `_measure_components` |
+| **학습형 이상탐지** | 품목 정상 이미지로 student/AE 학습(teacher 동결) → 우리 `.pt` 추론 | `efficientad/train.py`, `_get_model` |
+| **이중 분기 이상맵** | 국소(student-teacher) + 전역(autoencoder) 맵을 분위수 정규화 후 결합 | `EfficientAdNet.get_maps` |
+| **local↔global 가중** | `map_weight`로 두 맵 비중 조절(구조 결함 ↔ 논리/배치 결함) | `detect()` |
+| **ROI 교집합 측정** | 전체 이미지 추론 후 ROI와 교집합한 결함만 연결요소별 측정 | `_roi_mask`, `measure_components` |
 | **결함 측정** | width/height/length/area/diameter/perimeter/pixel_positions | `measure_mask` |
 | **히트맵 + 측정표** | 다른 엔진과 동일 형식 PNG 히트맵 + confidence(영역 평균 점수) | `encode_heatmap` |
 | **검출 진단** | flagged/roi/report px·components·amap 통계로 "빨간데 0건" 원인 표면화 | `DetectDiagnostics` |
-| **라이브/재로딩 파라미터** | 임계·최소크기는 요청마다, 모델경로·디바이스는 재적재 | `parameters()` |
-| **버전 내성** | anomalib v2.x 시그니처 차이를 방어적으로 흡수 | `_predict`, `_filtered_kwargs` |
-| **Graceful degradation** | torch/anomalib/산출물 없으면 mock 자동 폴백(import 크래시 없음) | `run_detection`, 지연 import |
+| **3-scope 파라미터** | 검사(live)·학습(train)·재로딩(reload)을 UI에 노출·설정 | `parameters()` |
+| **자족 단일 `.pt`** | teacher+student+AE+mean/std+4분위수+구조값 한 파일(포터블) | `efficientad/io.py` |
+| **Graceful degradation** | torch/산출물 없으면 mock 자동 폴백(import 크래시 없음) | `run_detection`, 지연 import |
 
 ---
 
@@ -42,19 +43,20 @@
 
 | 라이브러리 | 용도 | 필수성 |
 |---|---|---|
-| **anomalib** (v2.x) | EfficientAD 모델·학습 `Engine`·데이터 `Folder`·추론 `TorchInferencer` | **필수**(추론·학습) |
-| **torch / torchvision** | anomalib 백엔드, 텐서→numpy 변환, cuda/cpu | **필수** |
+| **torch / torchvision** | 모델 코어(PDN·AE)·forward·손실·캘리브레이션·augmentation | **필수**(추론·학습) |
 | **numpy** | 이상맵/마스크 배열 연산·리사이즈·통계 | 필수(공통) |
-| **Pillow(PIL)** | 이미지 변환·리사이즈(NEAREST/BILINEAR) | 필수(공통) |
-| (학습) **ImageNette** | EfficientAD penalty loss용 외부 데이터(`--imagenet-dir`, 없으면 자동 다운로드) | 학습 시 필수 |
-| (재사용) **cv2 또는 scipy** | 연결요소 라벨링(`_connected_components`) | 선택(둘 중 하나) |
+| **Pillow(PIL)** | 이미지 변환·리사이즈(BILINEAR) | 필수(공통) |
+| (학습) **ImageNette** | penalty loss용 외부 데이터(`--imagenet-dir`) | 학습 시 필수 |
+| (학습·선택) **anomalib** | **teacher 사전학습 가중치 자동 다운로드만**(추론엔 불필요) | 선택(`--teacher-dir`로 대체 가능) |
+| (재사용) **cv2 또는 scipy** | 연결요소 라벨링(`common.connected_components`) | 선택(둘 중 하나) |
 | (측정) **cv2**(선택) | `measure_mask`/윤곽은 cv2 있으면 정밀, 없으면 numpy 폴백 | 선택 |
 
-**추론 산출물**: anomalib `engine.export(export_type="torch")`로 만든 `model.pt`. 경로는
-`EFFICIENTAD_MODEL_PATH`로 지정. torch≥2.6은 `weights_only=True`가 기본이라 `TRUST_REMOTE_CODE=1`을
-세팅해 신뢰 모델 로드를 허용한다(`_get_inferencer`). 인퍼런서는 `_INFERENCER_CACHE`로 1회 로드 후 캐시.
+**추론 산출물**: 우리 단일 `.pt`(`efficientad/io.py`의 `save_efficientad`). `state_dict`에 teacher+student+AE
+가중치와 캘리브레이션 buffer(채널 mean/std·4분위수)가 모두 포함되어 **추론은 torch + 이 파일만으로 자족**.
+경로는 `EFFICIENTAD_MODEL_PATH`로 지정. `(net, meta)`는 `_INFERENCER_CACHE`로 1회 로드 후 캐시.
 
-> 설치(GPU PC): `pip install torch torchvision anomalib`. dev(미설치) 환경은 지연 import라 크래시 없음.
+> 설치(GPU PC): `pip install torch torchvision`. teacher 가중치는 `--teacher-dir`(권장) 또는
+> `pip install anomalib`(자동 다운로드). dev(미설치) 환경은 지연 import라 크래시 없음.
 
 ---
 
@@ -64,31 +66,35 @@ EfficientAD는 **교체형 검출 레지스트리**의 기본 구현체다(DLVP-
 
 ```
 DetectionModel(ABC)                  ← base.py
-   └ EfficientAdDetection            ← efficientad_model.py (본 문서 대상)
+   └ EfficientAdDetection            ← efficientad_model.py (엔진 래퍼)
+        └ efficientad/ (raw 코어)    ← model.py·io.py·train.py (torch, 지연 import)
 registry.py  _MODELS = [EfficientAd(기본), DlvpClip, Dinomaly2, Mock]
 __init__.py  run_detection()         ← 가용성 검사 → detect() → 실패/미가용 시 mock 폴백
-scripts/train_efficientad.py         ← 품목 학습(enrollment) → model.pt (오프라인, GPU)
+scripts/train_efficientad.py         ← 품목 학습(enrollment) → 우리 .pt (오프라인, GPU)
 ```
 
-**계약(반드시 지킬 것)** — 재구성 시 이 인터페이스를 깨면 레지스트리/오케스트레이터/프런트가 영향:
+**계약(반드시 지킬 것)** — 이 인터페이스를 깨면 레지스트리/오케스트레이터/프런트가 영향:
 
 - `DetectionModel` 상속, `id="efficient_ad"`, `is_available()`, `detect(image, roi, params) -> DetectResponse`.
 - `note/model/model_label/fallback`은 **오케스트레이터가 채움**(엔진은 비움). 진단은 엔진이 채운다.
 - `parameters()` → `ModelParameter` 리스트 → 프런트 **자동 UI 렌더**(단일 소스 스키마).
-- `unavailable_reason()`로 미가용 사유 문자열 표면화(런처/드롭다운). **import만으로 크래시 금지**.
+- `unavailable_reason()`로 미가용 사유 문자열 표면화(런처/드롭다운). **import만으로 크래시 금지**(torch 지연 import).
 
-**재사용 헬퍼**(DLVP-CLIP과 공유 — 중복 구현 금지):
+**공유 헬퍼**(`detection/common.py` — EfficientAD·DLVP-CLIP 공용):
 
 | 심볼 | 출처 | 역할 |
 |---|---|---|
+| `measure_components` | `common.py` | 연결요소별 `Defect` + (found, kept) 카운트 |
+| `normalize_for_display` | `common.py` | 히트맵 표시용 0~1 min-max |
+| `connected_components` | `common.py` | cv2→scipy 폴백 라벨링 |
 | `_roi_mask` | `mock_detection.py` | ROI(rect/polygon) 불리언 마스크 |
 | `measure_mask` | `measurements.py` | 측정값 7종 산출(cv2→numpy 폴백) |
 | `encode_heatmap` | `heatmap.py` | 흑백 base + jet 오버레이 → PNG data URL |
 | `pget` | `model_params.py` | `params` 타입 변환·기본값 폴백 |
 | `runtime_settings.get` | `runtime_settings.py` | override(파일) > env > 기본값 |
 
-> 반대로 **DLVP-CLIP이 EfficientAD의 헬퍼를 재사용**한다(`_measure_components`, `_normalize_for_display`,
-> `_connected_components`). 재구성 시 이 함수들을 옮기거나 시그니처를 바꾸면 DLVP-CLIP도 함께 수정해야 한다.
+> `measure_components`·`normalize_for_display`·`connected_components`는 **DLVP-CLIP도 import**한다
+> (`common.py`로 승격됨). 시그니처를 바꾸면 양쪽 동시 수정.
 
 ---
 
@@ -96,55 +102,68 @@ scripts/train_efficientad.py         ← 품목 학습(enrollment) → model.pt 
 
 입력 `image: PIL.Image`, `roi: Roi`, `params: dict|None` → 출력 `DetectResponse`.
 
-1. **인퍼런서 로드** — `path=runtime_settings.get("EFFICIENTAD_MODEL_PATH")`,
-   `_get_inferencer(path, _device())` (캐시). `_device()`는 `EFFICIENTAD_DEVICE` 우선, 없으면 cuda 자동.
-2. **추론** — `_predict(inferencer, rgb)`: anomalib 버전별 `predict` 시그니처 차이를
-   ndarray→키워드→위치→PIL 순으로 흡수. 배치형 반환이면 `out[0]` 추출.
-3. **결과 추출** — `_extract_anomaly_map`(BILINEAR로 `(h,w)`), `_extract_pred_mask`(NEAREST, `>0.5`).
-   버전별 `pred_mask`/`pred_masks` 흡수.
-4. **마스크 결정**(핵심 설계):
-   - `pred_mask` 있으면 → `anomaly_mask = pred_mask`, `mask_source="pred_mask"`.
-   - 없으면 → `disp=_normalize_for_display(amap)`, `thr=pget(params,"threshold", EFFICIENTAD_THRESHOLD)`,
-     `anomaly_mask = disp >= thr`, `mask_source="threshold"`(경고 로그).
-   - 둘 다 없으면 `ValueError`(→ 오케스트레이터가 mock 폴백).
-5. **ROI 교집합** — `roi_mask=_roi_mask(roi,w,h)`, `report_mask = anomaly_mask & roi_mask`.
+1. **모델 로드** — `path=runtime_settings.get("EFFICIENTAD_MODEL_PATH")`, `_get_model(path, device)` (캐시,
+   `io.load_efficientad`). `meta["image_size"]` 등 구조값은 **`.pt`를 따른다**(학습=추론 일치). `_device()`는
+   `EFFICIENTAD_DEVICE` 우선, 없으면 cuda 자동.
+2. **전처리** — `_to_input_tensor`: 입력 해상도로 resize → `(1,3,H,W)` float[0,1]. **ImageNet 정규화는
+   모델 forward 내부에서 1회**(이중정규화 금지).
+3. **추론(맵)** — `net.get_maps(x, normalize=True)` → 분위수 캘리브레이션·업샘플된 `(map_st, map_stae)`.
+4. **맵 결합** — `map_weight = pget(params,"map_weight",0.5)`,
+   `amap = map_weight·map_st + (1-map_weight)·map_stae` → 원본 해상도로 BILINEAR 업샘플.
+5. **마스크** — `disp = normalize_for_display(amap)`, `thr = pget(params,"threshold", EFFICIENTAD_THRESHOLD)`,
+   `anomaly_mask = disp >= thr`, `mask_source="calibrated-threshold"`.
+6. **ROI 교집합** — `roi_mask=_roi_mask(roi,w,h)`, `report_mask = anomaly_mask & roi_mask`.
    **ROI는 측정·보고 범위**(검출 입력 크롭 아님 — 학습 분포 유지로 오탐↓, 기획서 §9.2).
-6. **표시 점수맵** — `disp = _normalize_for_display(amap)`(amap 있을 때) 또는 마스크 자체.
-7. **연결요소 측정** — `_measure_components(report_mask, disp, min_component_size)` →
+7. **연결요소 측정** — `measure_components(report_mask, disp, min_component_size)` →
    `(defects, n_found, n_kept)`. 각 결함 confidence = 영역 평균 disp.
 8. **진단·히트맵·응답** — `DetectDiagnostics(mask_source, threshold, flagged_px, roi_px, report_px,
    components_found/kept, amap_max/mean, image_px)`, `encode_heatmap(원본, disp)` → `DetectResponse`.
 
-### 학습(enrollment) 파이프라인 (`train_efficientad.py`)
+### 학습(enrollment) 파이프라인 (`efficientad/train.py`)
 
-`anomalib.data.Folder`(정상 폴더, **batch=1·num_workers=0·Normalize 금지**) → `EfficientAd(model_size)` →
-`Engine(max_epochs).fit` → `engine.export(torch)` → `model.pt`를 `--out`으로 복사.
-`_filtered_kwargs`로 설치된 anomalib 버전이 실제 받는 인자만 전달(버전 내성).
+raw torch 루프(anomalib `Engine` 비의존):
+teacher 가중치 로드·동결 → **train 정상셋에서 teacher 채널 mean/std 스트리밍 산출(학습 전 1회)** →
+student/AE 초기화 → 반복 학습(hard ST loss[p_hard=0.999] + ImageNette penalty + AE + student-AE) →
+**검증 정상셋에서 분위수 캘리브레이션(qa/qb × st/ae, 기본 0.9/0.995)** → 우리 `.pt` 저장.
+Optimizer = Adam(student+AE), Scheduler = StepLR(step=0.95·iter, ×0.1).
 
-> **학습 제약(기획서 §9.6 / 원 PDF)**: batch_size=1 고정(아니면 Shape Mismatch), 전처리 Normalize 금지
-> (EfficientAd가 `on_train_start`에서 자체 채널 mean/std 계산), num_workers=0(데드락 방지),
-> ImageNette 필요(penalty loss). 정상이 매우 적으면 PatchCore(<100장)/Dinomaly2(<10장) 고려.
+> **학습 제약(논문/참조)**: batch_size=1, 전처리 Normalize 금지(ImageNet 정규화는 forward 내부 1회),
+> ImageNette 필요(penalty loss). 정상이 매우 적으면(few-shot) Phase 2(보류) — `docs/EfficientAD-raw재구성-요구사항.md` §0.
 
 ---
 
-## 6. 파라미터 레퍼런스 (`parameters()`)
+## 6. 파라미터 레퍼런스 (`parameters()`) — 3 scope
 
-**라이브(scope=live)** — `POST /api/detect`의 `params`(JSON).
+**검사(scope=live)** — `POST /api/detect`의 `params`(JSON), 즉시 반영.
 
 | id | 타입 | 기본 | 의미 / 기대효과 |
 |---|---|---|---|
-| `threshold` | number | 0.5 | **pred_mask 없을 때만** 쓰는 폴백 임계(정규화 0~1). ↑확실한 결함만/↓민감 |
+| `threshold` | number | 0.5 | 표시 정규화(0~1) 기준 결함 임계. ↑확실한 결함만/↓민감 |
 | `min_component_size` | number(px) | 4 | 이보다 작은 연결요소 버림(잡음↓) |
+| `map_weight` | number | 0.5 | 국소(ST)↔전역(AE) 결합 비중. ↑구조 결함 / ↓배치·논리 결함 |
 
-**재로딩(scope=reload)** — `POST /api/settings`(저장 + 캐시 플러시).
+**학습(scope=train)** — UI에 표시·설정, **다음 enrollment에 적용**(영속, 추론 캐시 비플러시).
 
-| id | 타입 | 기본 | 의미 |
-|---|---|---|---|
-| `EFFICIENTAD_MODEL_PATH` | text | "" | 품목별 `model.pt` 경로. 교체로 품목 전환(잘못된 경로→mock 폴백) |
-| `EFFICIENTAD_DEVICE` | select | "" (자동) | cuda/cpu/자동 |
+| id | 기본 | 의미 |
+|---|---|---|
+| `EFFICIENTAD_MODEL_SIZE` | small | 백본 크기(small/medium). .pt에 저장·추론 고정 |
+| `EFFICIENTAD_IMAGE_SIZE` | 256 | 정사각 입력 크기. .pt에 저장·추론 고정 |
+| `EFFICIENTAD_ITERATIONS` | 70000 | 총 학습 스텝 |
+| `EFFICIENTAD_LR` | 1e-4 | Adam 학습률(후반 95%에서 ×0.1) |
+| `EFFICIENTAD_QUANTILE_A` / `_B` | 0.9 / 0.995 | 맵 정규화 분위수(q_a→0, q_b→0.1) |
+| `EFFICIENTAD_PADDING` / `_PAD_MAPS` | off / on | ⚠ 구조값(기본 권장). .pt에 저장·추론 고정 |
 
-> 환경변수 `EFFICIENTAD_THRESHOLD`(기본 0.5)는 threshold 라이브 파라미터의 기본값으로 쓰인다.
-> 재로딩 키는 `runtime_settings.RELOAD_KEYS`에 포함, `flush_caches()`가 `_INFERENCER_CACHE`를 비운다.
+**재로딩(scope=reload)** — `POST /api/settings`(저장 + 캐시 플러시·재적재).
+
+| id | 기본 | 의미 |
+|---|---|---|
+| `EFFICIENTAD_MODEL_PATH` | "" | 품목별 우리 `.pt` 경로. 교체로 품목 전환(잘못된 경로→mock 폴백) |
+| `EFFICIENTAD_DEVICE` | "" (자동) | cuda/cpu/자동 |
+
+> 환경변수 `EFFICIENTAD_THRESHOLD`(기본 0.5)는 `threshold` 라이브 파라미터 기본값. 재로딩 키는
+> `runtime_settings.RELOAD_KEYS`, 학습 키는 `TRAIN_KEYS`(영속하되 비플러시). `flush_caches()`가
+> `_INFERENCER_CACHE`를 비운다. **구조값(model_size·image_size·padding·pad_maps)은 train에서 정하고
+> `.pt`에 저장 → 추론 땐 파일값 고정**(train↔infer 불일치 방지).
 
 ---
 
@@ -155,93 +174,66 @@ DLVP-CLIP과 동일한 `DetectResponse`/`DetectDiagnostics`를 반환한다(엔�
 ```python
 DetectResponse: heatmap_data_url, heatmap_width/height, defects[Defect],
                 note/model/model_label(오케스트레이터), fallback, diagnostics
-DetectDiagnostics: mask_source("pred_mask"|"threshold"), threshold,
+DetectDiagnostics: mask_source("calibrated-threshold"), threshold,
                    flagged_px(ROI 전 전체 이상), roi_px, report_px(ROI∩),
                    components_found, components_kept(=결함 수),
-                   amap_max/mean(raw, min-max 전), image_px
+                   amap_max/mean(결합 맵 통계), image_px
 Defect: id, type="anomaly", confidence, measurements(width/height/length/area/diameter/perimeter/pixel_positions)
 ```
 
-**폴백 의미론**(재구성 후에도 유지): 실엔진 실행 ⟺ `fallback==False` ∧ `model=="efficient_ad"`.
-진단 `mask_source`가 `"pred_mask"`/`"threshold"`면 실엔진, mock 폴백은 `diagnostics=None`.
+**폴백 의미론**: 실엔진 실행 ⟺ `fallback==False` ∧ `model=="efficient_ad"` ∧
+`diagnostics.mask_source=="calibrated-threshold"`. mock 폴백은 `diagnostics=None`.
 
 ---
 
 ## 8. 가용성 게이트 & 캐시
 
-- `efficientad_unavailable_reason()`: `torch 미설치` → `anomalib 미설치` →
-  `EFFICIENTAD_MODEL_PATH 미설정` → `체크포인트 파일 없음: <경로>` → None(가용).
+- `efficientad_unavailable_reason()`: `torch 미설치` → `EFFICIENTAD_MODEL_PATH 미설정` →
+  `체크포인트 파일 없음: <경로>` → None(가용). **추론에 anomalib 불필요**.
 - `_device()`: `EFFICIENTAD_DEVICE` 우선, 없으면 `torch.cuda.is_available()` 자동.
-- `_INFERENCER_CACHE[(path, device)]`: TorchInferencer 1회 로드 캐시(매 요청 재로딩 금지).
+- `_INFERENCER_CACHE[(path, device)]`: `(net, meta)` 1회 로드 캐시(매 요청 재로딩 금지).
 
 ---
 
-## 9. 현재 한계 (재구성 동기)
+## 9. 현재 한계 / 다음 단계
 
-1. **anomalib 강결합** — 모델 구조·학습 루프·export가 anomalib 내부에 묶여 있어, 손실/백본/임계 캘리브레이션을
-   세밀히 제어하기 어렵다(버전 시그니처 변화에 방어 코드로 대응 중).
-2. **품목당 모델 1개(OCOM)** — 다품목은 모델 N개·경로 N개 관리. 멀티품목 단일모델 경로 없음.
-3. **type 분류 부재** — 모든 결함 `type="anomaly"`(scratch/dent 등 구분 없음).
-4. **임계/캘리브레이션 불투명** — pred_mask 보정 로직이 모델 내부라 운영자가 분위수·민감도를 직접 못 만진다.
-5. **측정 정밀도** — `measure_mask`의 length는 공분산 등가타원 근사, polygon은 cv2 유무에 의존.
-6. **학습 제약** — batch=1·Normalize 금지·ImageNette 의존 등 anomalib 특이 제약을 사용자가 지켜야 함.
+- ✅ **anomalib 강결합 해소** — 모델·손실·캘리브레이션을 raw torch로 직접 소유(이번 재구현으로 해결).
+- ✅ **임계/캘리브레이션 노출** — 분위수(a,b)·임계·맵 가중을 파라미터로 노출.
+- ⏳ **품목당 모델 1개(OCOM)** — 멀티품목 단일모델/라우팅은 미구현(Phase 2, 오케스트레이션 레이어).
+- ⏳ **type 분류 부재** — 모든 결함 `type="anomaly"`(기획서 §9.4 후속).
+- ⏳ **few-shot(정상 소량)** — Phase 1은 data-rich 전제. few-shot은 의도적 보류(§F 확장 seam만).
+- ⏳ **다해상도/타일 추론** — 현재 단일 정사각 입력. 초고해상도 타일링은 후속.
+- 측정 정밀도: `measure_mask` length는 공분산 등가타원 근사(cv2 유무 의존).
 
 ---
 
-## 10. 재구성 가이드 — raw code 기반(자유도·확장성)
+## 10. 확장 가이드 (자유도·확장성)
 
-목표: anomalib 의존을 **추상화 뒤로 숨기고**(또는 raw torch로 대체) 손실·백본·임계·type을 독립 제어.
-**외부 계약(§4·§7)은 유지**하고 내부만 재설계.
+raw 코어를 소유하므로 다음을 코드로 직접 제어한다(외부 계약 §4·§7 유지하며 내부 확장):
 
-### 10.1 권장 모듈 분해 (엔진 내부)
-
-```
-efficientad/
-  backbone.py     # student/teacher/AE 정의 또는 anomalib 모델 래핑(raw torch 경로 선택 가능)
-  infer.py        # forward → anomaly_map/pred_mask 추출(버전·소스 차이 흡수, 현 _predict/_extract* 승격)
-  calibrate.py    # 정상셋 분위수 임계·정규화(pred_mask를 직접 만들 수 있게 노출)
-  classify.py     # 결함 type 분류 훅(휴리스틱/VLM, 기획서 §9.4) — 현 placeholder 대체
-  postprocess.py  # ROI 교집합·연결요소·측정(현 _measure_components 재사용)
-  engine.py       # EfficientAdDetection: 조립 + DetectResponse 패키징(계약 유지)
-train/            # raw 학습 루프(선택) 또는 anomalib Engine 래퍼(현 train_efficientad 승격)
-```
-
-각 단계를 **전략(plugin)** 으로: `infer_mode = anomalib|raw_torch`, `mask_mode = pred|quantile|threshold`,
-`type_mode = none|heuristic|vlm`. `params`로 런타임 선택 → 새 전략 = 함수 하나.
-
-### 10.2 업그레이드 로드맵 (난이도순)
-
-1. **임계 캘리브레이션 노출** — 정상 검증셋 분위수(p99 등)로 임계를 코드에서 직접 산출/조정(저난이도, 즉효).
-2. **결함 type 분류** — `classify.py` 훅으로 연결요소별 형태/텍스처 특징 → 휴리스틱 라벨(scratch/dent/stain).
-   인터페이스만 두고 점진 고도화(기획서 §9.4).
-3. **raw torch 추론 경로** — anomalib 없이 student-teacher+AE forward를 직접 구현해 export 포맷·디바이스·
-   배치를 자유 제어(anomalib는 학습 편의로만 유지).
-4. **멀티품목 라우팅** — `object_id`로 모델 N개 중 선택하는 레지스트리 레이어(경로 N개 관리 자동화).
-5. **다해상도/타일 추론** — 초고해상도 이미지를 타일로 나눠 추론·이어붙이기(현 단일 256 입력 한계 해소).
-
-### 10.3 확장성 체크리스트 (재구성 시)
-
-- [ ] `parameters()`에 새 전략 토글을 `ModelParameter`로 노출 → UI 자동 반영(코드 외 수정 0).
-- [ ] 새 재로딩 키는 `runtime_settings.RELOAD_KEYS` 추가 + `flush_caches()`에 캐시 등록.
-- [ ] `DetectResponse`/`DetectDiagnostics`/`Defect.type`은 **추가만**(기존 제거 금지) — 프런트 호환.
-- [ ] `mask_source` 값으로 전략 구분(`pred_mask`/`quantile`/`threshold`) → 진단·추적.
-- [ ] dev(미설치) 환경에서 **import만으로 크래시 금지**(지연 import 유지) — 테스트가 검증.
-- [ ] 무거운 로드는 캐시(`_INFERENCER_CACHE` 패턴) — 매 요청 재로딩 금지.
-- [ ] `_measure_components` 등 **DLVP-CLIP과 공유하는 헬퍼**를 옮기면 양쪽 동시 수정(공유 모듈로 승격 권장).
+- **손실/백본 실험** — `efficientad/model.py`에서 손실 항·PDN 변형을 직접 수정.
+- **새 파라미터** — `parameters()`에 `ModelParameter`(scope live/train/reload) 추가 → UI 자동 노출.
+  새 train 키는 `runtime_settings.TRAIN_KEYS`, 재로딩 키는 `RELOAD_KEYS`에 등록.
+- **결함 type 분류** — `detect()` 측정 직후 분류 훅을 끼우고 `Defect.type` 채움(기획서 §9.4).
+- **멀티품목 라우팅** — `object_id`로 `.pt` N개 중 선택하는 레이어(가용성 게이트 위).
+- **확장성 체크리스트**: `DetectResponse`/`Defect.type`은 추가만(제거 금지) · `mask_source`로 전략 추적 ·
+  torch 코드는 지연 import 유지(dev 크래시 금지) · 무거운 로드는 캐시 · **공유 헬퍼는 `common.py` 경유**.
 
 ---
 
 ## 11. 검증 방법
 
-- **학습**: `python -m scripts.train_efficientad --normal-dir <정상폴더> --out models/<품목>.pt`.
+- **학습**: `python -m scripts.train_efficientad --normal-dir <train/good> --normal-test-dir <validation/good>
+  --out models/<품목>.pt [--teacher-dir <pretrained_teacher_dir>]`.
 - **추론 활성화**: `export EFFICIENTAD_MODEL_PATH=$(pwd)/models/<품목>.pt` (또는 ⚙ 재로딩 설정 UI).
 - **API**: `GET /api/detect/models` → `efficient_ad` `available:true`.
-- **UI**: 검출 드롭다운 `EfficientAD` → "확정 & 검사" → 히트맵 + 측정표 + 진단 줄
-  (`판정원천: pred_mask` 또는 `threshold`).
-- **"빨간데 0건" 진단**: `이상 0px(전체)`=모델 정상판정 / `ROI안 0px`=ROI 밖 / `통과 0`=최소크기 컷
-  (README "히트맵은 빨간데 결함 0건" 절).
+- **UI**: 검출 드롭다운 `EfficientAD` → "확정 & 검사" → 히트맵 + 측정표 + 진단 줄(`판정원천: calibrated-threshold`).
+- **"빨간데 0건" 진단**: `이상 0px(전체)`=모델 정상판정 / `ROI안 0px`=ROI 밖 / `통과 0`=최소크기 컷.
+- **teacher 비트 일치(권장)**: teacher는 고정 가중치라 동일 입력에 대해 참조(anomalib) ↔ 우리 teacher 출력이
+  부동소수점 오차 내 일치해야 한다 → 아키텍처·로딩 정확성을 학습 노이즈와 분리해 검증(GPU PC).
 - **dev 단위테스트**: `backend/tests/test_detection.py`
-  (`test_efficientad_unavailable_reason_branches`, `_falls_back_to_mock_in_dev`, `_exposes_parameters`).
+  (`test_efficientad_unavailable_reason_branches`, `_falls_back_to_mock_in_dev`, `_exposes_scoped_params`,
+  `_package_imports_without_torch`, `test_shared_helpers_promoted_to_common`).
 
 ---
 
@@ -249,16 +241,15 @@ train/            # raw 학습 루프(선택) 또는 anomalib Engine 래퍼(현 
 
 | 파일 | 핵심 심볼 |
 |---|---|
-| `backend/app/services/detection/efficientad_model.py` | `EfficientAdDetection`, `efficientad_unavailable_reason`, `_get_inferencer`, `_predict`, `_extract_anomaly_map`, `_extract_pred_mask`, `_normalize_for_display`, `_measure_components`, `_connected_components`, `_INFERENCER_CACHE` |
-| `backend/scripts/train_efficientad.py` | `main`, `_filtered_kwargs` (anomalib Folder/Engine/EfficientAd) |
+| `backend/app/services/detection/efficientad/model.py` | `EfficientAdNet`, `SmallPDN`/`MediumPDN`, `_AutoEncoder`, `imagenet_norm_batch`, `reduce_tensor_elems`, `compute_losses`, `get_maps` |
+| `backend/app/services/detection/efficientad/io.py` | `save_efficientad`, `load_efficientad`, `read_meta`, `FORMAT` |
+| `backend/app/services/detection/efficientad/train.py` | `train_efficientad`, `resolve_teacher_state_dict`, `_teacher_channel_mean_std`, `_map_norm_quantiles` |
+| `backend/app/services/detection/efficientad_model.py` | `EfficientAdDetection`, `efficientad_unavailable_reason`, `_get_model`, `_to_input_tensor`, `_device`, `_INFERENCER_CACHE` |
+| `backend/app/services/detection/common.py` | `measure_components`, `normalize_for_display`, `connected_components` |
+| `backend/scripts/train_efficientad.py` | `main`(raw 학습 CLI) |
 | `backend/app/services/detection/base.py` | `DetectionModel`(ABC) |
 | `backend/app/services/detection/registry.py` | `_MODELS`, `DEFAULT_MODEL="efficient_ad"` |
-| `backend/app/services/detection/__init__.py` | `run_detection`, `_mock_fallback` |
-| `backend/app/services/measurements.py` | `measure_mask`, `perimeter_of_mask`, `mask_to_polygon` |
-| `backend/app/services/detection/heatmap.py` | `encode_heatmap` |
-| `backend/app/services/mock_detection.py` | `_roi_mask`, `_jet` |
-| `backend/app/services/model_params.py` | `pget` |
-| `backend/app/services/runtime_settings.py` | `get`, `RELOAD_KEYS`, `flush_caches` |
-| `backend/app/schemas.py` | `DetectResponse`, `DetectDiagnostics`, `ModelParameter`, `Defect`, `DefectMeasurements` |
+| `backend/app/services/runtime_settings.py` | `get`, `RELOAD_KEYS`, `TRAIN_KEYS`, `flush_caches` |
+| `backend/app/schemas.py` | `DetectResponse`, `DetectDiagnostics`, `ModelParameter`(scope live/reload/train), `Defect` |
 
-*근거: 소스코드 기반 분석. 설계 의도·학습 제약은 `docs/기획서.md` §9.2/§9.6, 검출 원칙은 §9.2 참고.*
+*근거: 소스코드 기반 분석. 설계 의도·학습 제약은 `docs/기획서.md` §9.2/§9.6, 재구성 이력은 `docs/EfficientAD-raw재구성-요구사항.md`.*
