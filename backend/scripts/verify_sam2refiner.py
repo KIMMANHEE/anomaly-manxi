@@ -44,7 +44,12 @@ def _run_smoke(image_path: str | None) -> None:
     if image_path:
         import cv2
 
-        rgb = cv2.cvtColor(cv2.imread(image_path), cv2.COLOR_BGR2RGB)
+        raw = cv2.imread(image_path)
+        if raw is None:
+            print(f"✗ 이미지를 읽지 못함: {image_path}")
+            print("  → 경로를 확인하세요(backend/에서 실행 시 레포 루트 파일은 '../이름.bmp' 또는 절대경로).")
+            return
+        rgb = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
     else:
         rgb = (np.random.default_rng(0).random((600, 700, 3)) * 255).astype(np.uint8)
         print("이미지 미지정 → 합성 600×700 사용(--image로 실제 품목 권장)")
@@ -103,8 +108,12 @@ def _run_overfit(image_path: str, mask_path: str, steps: int) -> None:
     device = runtime_settings.get("SAM2REFINER_TRAINED_DEVICE") or "cuda"
     net, meta = load_sam2refiner(runtime_settings.get("SAM2REFINER_TRAINED_CHECKPOINT"), device=device)
     print(f"활성 모듈: {meta['active_modules']} · device={device}")
-    rgb = cv2.cvtColor(cv2.imread(image_path), cv2.COLOR_BGR2RGB)
-    gt = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE) > 127
+    raw, raw_m = cv2.imread(image_path), cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
+    if raw is None or raw_m is None:
+        print(f"✗ 이미지/마스크를 읽지 못함: image={image_path} mask={mask_path} (경로 확인)")
+        return
+    rgb = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
+    gt = raw_m > 127
     h, w = rgb.shape[:2]
     coarse = np.zeros((h, w), dtype=bool)
     coarse[h // 4 : h * 3 // 4, w // 4 : w * 3 // 4] = True
