@@ -31,6 +31,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 
 
@@ -46,6 +47,9 @@ def _env_default(key: str, fallback):
 
 
 def main() -> int:
+    # 진행 로그(logger.info: step별 loss·캘리브레이션 등)를 콘솔에 표시한다.
+    # 없으면 long-run(70k) 학습이 출력 없이 도는 것처럼 보인다.
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     ap = argparse.ArgumentParser(description="EfficientAD 품목 학습(enrollment) — raw torch")
     ap.add_argument("--normal-dir", required=True, help="정상 이미지 폴더(학습)")
     ap.add_argument("--out", required=True, help="저장할 우리 단일 .pt 경로")
