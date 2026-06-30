@@ -353,23 +353,46 @@ SAM2 파라미터를 **동결**하고 그 위에 학습 모듈을 얹어, (click
 **재로딩 키**(UI ⚙ 파라미터 / `/api/settings`): `SAM2REFINER_TRAINED_CHECKPOINT`(학습 .pt 경로),
 `SAM2REFINER_TRAINED_DEVICE`. `runtime_settings.RELOAD_KEYS`+`flush_caches()` 등록(설정 시 캐시 재적재).
 
-### 13.4 학습·데이터 절차 (GPU PC)
+### 13.4 학습·데이터 절차 (GPU PC) — 자체 품목 소규모 우선
 
-1. **공개 레포 클론**(GPU PC): `SysCV/sam-hq`(참조 구현), `facebookresearch/sam2`(기설치), `GOATmessi8/RFBNet`(RFB 참조).
-2. **데이터**: HQSeg-44K(6개 데이터셋 조립: DIS5K/ThinObject5K/FSS-1000/ECSSD/MSRA-10K/COIFT·HRSOD)로 사전학습 →
-   자체 품목 정상/결함 이미지 + GT 마스크로 파인튜닝.
-3. **사전학습**: `python -m scripts.train_sam2refiner --image-dir <img> --mask-dir <gt> --out models/sam2refiner_pretrain.pt --epochs 20`
-4. **파인튜닝**: `--init-from models/sam2refiner_pretrain.pt`로 이어 학습.
-5. **적용**: `SAM2REFINER_TRAINED_CHECKPOINT`를 산출물로 설정(UI 재로딩 또는 env) → 검출 시 학습형 레인 자동 사용.
-6. **검증**: `python -m scripts.verify_sam2refiner --image a.png --mask a_gt.png`(forward shape·오버핏 손실 감소).
+> 진행 방침: **자체 품목 소규모 학습으로 파이프라인부터 검증**한다. HQSeg-44K 사전학습은 **보류(§13.6)**.
+
+1. **데이터 준비** — 품목 이미지 폴더 + **GT 마스크 폴더**(같은 파일명 stem):
+   - GT 마스크 = 정제 목표가 되는 **정확한 객체/ROI 경계**(흰=객체 255, 검=배경 0). 1채널 PNG 권장.
+   - 예: `datasets/item/images/part001.png` ↔ `datasets/item/masks/part001.png`
+   - coarse 프롬프트는 **학습 중 GT를 자동 열화해 합성**하므로 별도 준비 불필요(`train._synth_coarse`).
+2. **소규모 학습(파이프라인 검증)** — 몇 장만으로 loss 수렴 확인:
+   ```
+   python -m scripts.train_sam2refiner \
+     --image-dir datasets/item/images --mask-dir datasets/item/masks \
+     --out models/sam2refiner_item.pt --epochs 5 --max-pairs 20
+   ```
+3. **본 학습** — `--max-pairs` 제거 + `--epochs` 늘려 전체 품목으로.
+4. **적용** — UI ⚙ 파라미터 "학습형 SAM2Refiner(재로딩)"에서 `SAM2REFINER_TRAINED_CHECKPOINT`를
+   `models/sam2refiner_item.pt`로 설정(또는 env) → 검출 시 학습형 레인 자동 사용(SAMRefiner/룰보다 우선).
+5. **검증** — `python -m scripts.verify_sam2refiner --image a.png --mask a_gt.png`(오버핏 손실 감소).
 
 ### 13.5 현재 상태 / 남은 일
 
 - ✅ Phase 1 스캐폴드(io/sam2_features/modules-MR/net/infer/train) + 3단 폴백 통합 + 재로딩 키 + dev 테스트.
-- ⏳ **GPU PC 검증 필요**(이 sandbox는 torch/sam2 없음·github 클론 차단): `sam2_features`의 SAM2 내부 API
-  (`_prepare_backbone_features`/mask decoder 시그니처)·MR feature 채널 정합을 설치 버전에 맞춰 확정.
-- ⏳ HQSeg-44K 조립 → 사전학습 → 자체 품목 파인튜닝 → ablation(MR) 수치 확인.
+- ✅ **GPU PC 검증 완료**(`--smoke`): SAM2 feature 연결 정상(feat64=256/feat256=32/feat128=64 → MR 1024²).
+- ✅ **프롬프트 조건화 수정**: MR이 SAM2 prompt-조건화 마스크를 입력으로 받아 마스크별로 다르게 정제.
+- ⏳ **자체 품목 소규모 학습**(진행 예정, §13.4).
+- 🅿️ **HQSeg-44K 사전학습 — 보류**(§13.6).
 - ⏳ Phase 2(LA)·Phase 3(PR)·Phase 4(joint) 순차 진행 → 논문 완전 재현.
 
-> ★ 표식: `sam2_features.py`/`modules.py`의 "GPU PC 검증" 주석은 SAM2 설치 버전에 맞춘 shape/시그니처
-> 확정 지점이다. dev에선 지연 import + 게이트로 **import만으로 크래시하지 않으며** 미설치 시 기존 레인으로 폴백한다.
+### 13.6 보류(Pending) — HQSeg-44K 사전학습 (논문 충실 경로)
+
+논문은 **HQSeg-44K**(DIS5K/ThinObject5K/FSS-1000/ECSSD/MSRA-10K/COIFT·HRSOD 조립, ~44k 이미지)로
+사전학습한다. 범용 fine-grained 경계 품질을 끌어올려 자체 품목 파인튜닝의 출발점을 좋게 만든다. 다만
+**6개 데이터셋 개별 다운로드·정리 비용(5~10h)** 이 있어 **현재는 보류**한다.
+
+재개 절차(나중에):
+1. 6개 구성 데이터셋 개별 확보·정리(HF `Y2G/44k` 또는 HQ-SAM `train/README.md` 참고).
+2. `python -m scripts.train_sam2refiner --image-dir <hqseg/img> --mask-dir <hqseg/mask> --out models/sam2refiner_pretrain.pt --epochs 20`
+3. 자체 품목은 `--init-from models/sam2refiner_pretrain.pt`로 파인튜닝.
+
+**재개 트리거**: 자체 품목 소규모 학습 결과 경계 품질이 부족하거나, 다품목 범용성이 필요해질 때.
+
+> 참고 공개 레포(GPU PC 클론): `SysCV/sam-hq`(참조 구현·loss·HQSeg-44K), `GOATmessi8/RFBNet`(RFB, Phase 3),
+> `facebookresearch/sam2`(기설치). 이 sandbox는 github 클론이 막혀 있어 GPU PC에서 받는다.
