@@ -1,6 +1,6 @@
 """ROI 자동 분할 — 모델 레지스트리 + 채팅 명령 파싱.
 
-여러 세그멘테이션 모델(SAM2/SAM2Refiner/SAM3/EdgeSAM/mock)을 교체 선택할 수 있다.
+메인 실엔진 SAM2Refiner(딥러닝)과 폴백용 mock을 드롭다운에서 선택한다.
 요청 모델이 현재 환경에서 unavailable이면 mock으로 fallback 한다.
 """
 from __future__ import annotations

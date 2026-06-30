@@ -1,0 +1,301 @@
+# SAM2Refiner (딥러닝) — 기능·구현 명세 (재구성 핸드오프)
+
+> 목적: 현재 구현된 **SAM2Refiner(딥러닝)**(`backend/app/services/segmentation/sam2refiner_dl_model.py`)이
+> **무엇을 제공하는지 / 어떻게 만들어졌는지(라이브러리·알고리즘) / 어디에 끼워져 있는지**를 한 문서로
+> 정리한다. 이 문서를 기준으로 **raw code 기반 재구성(자유도·확장성 강화)** 을 진행한다.
+> 코드 근거 위치는 `파일:심볼` 형태로 표기한다.
+>
+> 정책 변경(이번 작업): 단독 **SAM2**·**SAM2Refiner(룰베이스)**·**SAM3**·**EdgeSAM** 드롭다운 모델은
+> 제거됐다. 현재 세그멘테이션 실엔진은 **SAM2Refiner(딥러닝) 하나**이며(+ 폴백용 mock), SAM2는
+> 이 모델의 "1단계 분할 백본"으로만 남는다.
+
+---
+
+## 1. 한 줄 정의 / 역할
+
+**SAM2로 거친(coarse) 마스크를 얻은 뒤, SAMRefiner(ICLR 2025)로 각 마스크 경계를 딥러닝
+정밀화하는 2단계 자동 분할 엔진.** 검사 이미지를 부품/배경 영역으로 자동 분할해 ROI 후보를
+만들고, SAM2의 256×256 보간으로 뭉개진 경계를 실제 에지에 맞춰 정교하게 다듬는다.
+
+- **상태**: `status="implemented"`, `id="sam2_refiner_dl"`, `label="SAM2Refiner (딥러닝)"`.
+- **배경**: 진짜 **SAM2Refiner(Alibaba, ICCV 2025)** 는 소스 비공개라, **동일 목적의 공개 오픈소스
+  SAMRefiner**(linyq2117/samrefiner, SAM v1/HQ-SAM 가이드, training-free)를 substitute로 사용한다.
+  추후 Alibaba 코드 공개 시 정밀화 레인만 교체하면 된다.
+- **자기-강등(self-degrade)**: SAMRefiner/체크포인트가 없으면 **추가 모델 없이 동작하는 룰베이스
+  (OpenCV 가이디드 필터) 정밀화로 자동 폴백**해 항상 결과를 낸다(크래시·빈 결과 없음).
+
+---
+
+## 2. 제공 기능 (Capabilities)
+
+| 기능 | 설명 | 근거 |
+|---|---|---|
+| **자동 다중영역 분할** | SAM2 자동 마스크 생성기로 프롬프트 없이 이미지 전체를 영역으로 분할 | `generate_sam2_masks` |
+| **딥러닝 경계 정밀화** | 거친 마스크를 SAM v1/HQ-SAM 백본 특징 + 측지선 거리로 정교화(training-free) | `run_samrefiner` |
+| **룰베이스 폴백 정밀화** | SAMRefiner 미설치/오류 시 OpenCV 가이디드 필터로 에지 스냅 | `refine_mask_edges` |
+| **레인 표면화** | 실제 적용된 정밀화(딥러닝/폴백)를 채팅 note에 한 줄로 노출 | `refinement_note` |
+| **룰 vs 딥러닝 IoU 비교** | 딥러닝 적용 시 같은 SAM2 마스크의 룰베이스 결과와 영역별 IoU·픽셀차 비교 리포트 | `comparison_report`, `_compare_lanes` |
+| **초고해상도 안전 처리** | 추론 전 다운스케일(SAM2_MAX_SIDE) + CUDA OOM 재시도 | `generate_sam2_masks` |
+| **원본 좌표 복원** | 추론 좌표 폴리곤을 원본 픽셀로 역스케일해 SegmentRegion 생성 | `_segment_from_polygon` |
+| **라이브/재로딩 파라미터** | 격자밀도·정밀화 강도 등은 요청마다, 체크포인트·디바이스는 재적재 | `parameters()` |
+| **Graceful degradation** | SAM2 미설치/추론 실패 시 mock 분할 자동 폴백 | `run_segmentation` |
+
+---
+
+## 3. 사용 라이브러리 / 의존성 (어떻게 개발했나)
+
+| 라이브러리 | 용도 | 필수성 |
+|---|---|---|
+| **torch** | SAM2/SAM v1 추론, 텐서 연산, 디바이스(cuda/cpu), CUDA OOM 처리 | **필수**(없으면 미가용) |
+| **sam2** (facebookresearch) | `build_sam2`, `SAM2AutomaticMaskGenerator` — 1단계 자동 분할 | **필수**(없으면 미가용) |
+| **segment_anything** (SAM v1) | SAMRefiner 가이드 백본(`sam_model_registry[vit_h/l/b]`) | 선택(딥러닝 정밀화에 필요) |
+| **sam_refiner** (linyq2117/samrefiner 클론) | `sam_refiner()` — 딥러닝 경계 정밀화 본체 | 선택(없으면 룰 폴백) |
+| **FastGeodis** | SAMRefiner 내부 측지선 거리 맵 | 선택(SAMRefiner 의존) |
+| **scipy** | SAMRefiner 내부 연산 | 선택(SAMRefiner 의존) |
+| **opencv**(+ `cv2.ximgproc` contrib) | 룰베이스 폴백 정밀화(가이디드 필터·모폴로지) | 선택(없으면 정밀화 생략) |
+| **numpy** | 마스크 불리언 연산, IoU 비교, 좌표 변환 | 필수(공통) |
+| **Pillow(PIL)** | 이미지 변환·다운스케일·임시 PNG 저장 | 필수(공통) |
+
+**SAM2 기본값**: cfg `configs/sam2.1/sam2.1_hiera_l.yaml`, `SAM2_MAX_SIDE=2048`.
+**SAMRefiner 기본값**: `SAMREFINER_MODEL_TYPE=vit_h`, `iters=5`, `strength=30`, `gamma=4.0`.
+모델은 `_GENERATOR_CACHE`(SAM2)·`_SAM_CACHE`(SAM v1)로 1회 로드 후 캐시.
+
+> 설치(개념): `pip install torch` + SAM2(저장소) + 체크포인트, 선택적으로
+> `segment_anything` + `sam_refiner`(클론) + `FastGeodis scipy` + SAM v1 체크포인트(sam_vit_h_4b8939.pth).
+> 미설치 시 단계적으로 폴백한다(§8).
+
+---
+
+## 4. 아키텍처 / 통합 지점
+
+SAM2Refiner(딥러닝)은 **교체형 세그멘테이션 레지스트리**의 한 구현체다. SAM2 추론은 공용 백본
+헬퍼를 재사용하고, 정밀화만 자체 레인(딥러닝/룰 폴백)으로 갖는다.
+
+```
+SegmentationModel(ABC)                     ← base.py: is_available/segment/parameters/refinement_note/comparison_report/info
+   └ SAM2RefinerDLSegmentation             ← sam2refiner_dl_model.py (본 문서 대상)
+        ├─(1단계 분할) sam2_model.py        ← SAM2 백본(공용): generate_sam2_masks/sam2_available/sam2_param_specs/_segment_from_polygon
+        └─(2단계 정밀화) samrefiner.py       ← run_samrefiner/samrefiner_available  (없으면 measurements.refine_mask_edges 폴백)
+registry.py  _MODELS = [SAM2RefinerDL, Mock]   ← 등록(현재 실엔진은 DL 하나 + mock)
+__init__.py  run_segmentation()            ← 오케스트레이터: 가용성 검사 → segment() → 실패/미가용 시 mock 폴백
+```
+
+**계약(반드시 지킬 것)** — 재구성 시 이 인터페이스를 깨면 레지스트리/오케스트레이터/프런트가 모두 영향:
+
+- `SegmentationModel`를 상속하고 `id="sam2_refiner_dl"`, `label`, `status`, `is_available()`, `segment()` 구현.
+- `segment(image, max_regions, params) -> list[SegmentRegion]` 시그니처 유지. 반환의
+  `note/model/model_label/fallback`은 **오케스트레이터(`run_segmentation`)가 채우므로** 엔진은 마스크만 만든다.
+- `parameters()`가 `ModelParameter` 리스트를 반환 → 프런트가 **자동으로 UI 컨트롤 렌더**(단일 소스 스키마).
+- `refinement_note()`/`comparison_report()`로 "실제 적용된 레인"과 진단을 채팅에 표면화(선택 오버라이드).
+- 미가용 사유는 `unavailable_reason()`로 문자열 표면화(드롭다운 표시).
+
+**재사용 헬퍼**(중복 구현 금지, 재구성에서도 그대로 쓸 것):
+
+| 심볼 | 출처 | 역할 |
+|---|---|---|
+| `generate_sam2_masks` | `sam2_model.py` | SAM2 자동 분할 + 다운스케일/OOM 재시도/배경 제외/상위 N 선택(공용 백본) |
+| `sam2_available`/`sam2_unavailable_reason` | `sam2_model.py` | SAM2 가용성 게이트(패키지+체크포인트) |
+| `sam2_param_specs` | `sam2_model.py` | SAM2 분할 라이브/재로딩 파라미터 스키마(공용) |
+| `_segment_from_polygon` | `sam2_model.py` | 추론 좌표 폴리곤 → 원본 픽셀 `SegmentRegion` 복원 |
+| `run_samrefiner`/`samrefiner_available` | `samrefiner.py` | SAMRefiner 딥러닝 정밀화 + 가용성 게이트 |
+| `refine_mask_edges` | `measurements.py` | 룰베이스(가이디드 필터/모폴로지) 폴백 정밀화 |
+| `mask_to_polygon` | `measurements.py` | bool 마스크 → 폴리곤 윤곽(최대 N점) |
+| `guided_param_specs` | `sam2refiner_dl_model.py` | 룰 폴백 정밀화 파라미터(딥러닝 파일로 이동·동거) |
+| `pget` | `model_params.py` | `params`에서 타입 변환·기본값 폴백 |
+| `runtime_settings.get` | `runtime_settings.py` | override(파일) > env > 기본값 |
+
+---
+
+## 5. 추론 파이프라인 (단계별, `segment()` 기준)
+
+입력 `image: PIL.Image`, `max_regions: int`, `params: dict|None` → 출력 `list[SegmentRegion]`.
+
+1. **1단계 — SAM2 분할** — `generate_sam2_masks(image, max_regions, params)`:
+   - 다운스케일(`max_side`, 기본 2048) → `SAM2AutomaticMaskGenerator.generate(arr)`.
+   - CUDA OOM이면 `empty_cache()` 후 절반 크기로 1회 재시도.
+   - 거의 전체를 덮는 배경 마스크(≥0.9·총픽셀) 제외 → 면적 상위 `max_regions`개 선택.
+   - 반환 `(masks, infer_arr, inv_scale, orig_w, orig_h)` — `infer_arr`는 정밀화 guide 이미지(마스크와 동일 좌표계).
+   - `init = [m["segmentation"] → bool]`.
+2. **2단계 — 정밀화 레인 선택** (`samrefiner_available()` 기준):
+   - **딥러닝**: `refined = run_samrefiner(infer_arr, init, iters, strength, gamma)`.
+     `_last_refinement="SAMRefiner 딥러닝 정밀화 적용"`, `_last_comparison=_compare_lanes(init, refined, infer_arr)`.
+   - **런타임 오류**: 예외 시 룰베이스(`refine_mask_edges`)로 폴백(원인은 서버 로그).
+   - **미설치**: 곧장 룰베이스(`refine_mask_edges(m, infer_arr, radius, eps)`)로 폴백.
+3. **폴리곤화** — 각 `refined` 마스크 → `mask_to_polygon`(≥3점만 채택).
+4. **원본 좌표 복원·패키징** — `_segment_from_polygon(poly, inv, orig_w, orig_h, idx, color)` →
+   `SegmentRegion(id, name="", is_roi=True, points, color)` 리스트.
+
+`run_segmentation`(오케스트레이터)이 결과에 `note`(레인·IoU 리포트 포함)·`model`·`fallback`을 채워 응답한다.
+
+> **SAMRefiner 입출력 우회**: `sam_refiner`는 `image_path`(파일)를 받으므로 `infer_arr`를 임시 PNG로
+> 저장해 넘기고(끝나면 삭제), 반환 튜플 `(refined, iou, masks)`의 `[0]`을 사용한다(`run_samrefiner`).
+
+---
+
+## 6. 파라미터 레퍼런스 (`parameters()`)
+
+`parameters()` = `sam2_param_specs()` + `_samrefiner_param_specs()` + `guided_param_specs()` (총 17개).
+
+**라이브(scope=live, 요청마다 즉시·서버 무상태)** — `POST /api/segment`의 `params`(JSON)로 전달.
+
+| id | 그룹 | 기본 | 의미 / 기대효과 |
+|---|---|---|---|
+| `max_side` | SAM2 | 2048 | 추론 전 긴 변 다운스케일(0=끔). ↑정밀·느림/↓빠름·뭉개짐 |
+| `points_per_side` | SAM2 | 32 | 격자 점 밀도. ↑작은 영역多·느림/↓큰 영역·빠름 |
+| `pred_iou_thresh` | SAM2 | 0.88 | 마스크 품질 하한. ↑확실한 것만/↓많이 검출(오탐↑) |
+| `stability_score_thresh` | SAM2 | 0.95 | 경계 안정도 하한 |
+| `min_mask_region_area` | SAM2 | 0 | 작은 영역/구멍 제거(0=끔) |
+| `iters` | 정밀화(딥러닝) | 5 | SAMRefiner 반복. ↑정교·느림/↓빠름 |
+| `strength` | 정밀화(딥러닝) | 30 | 측지선 가이드 강도. ↑강하게 에지로(과교정 위험) |
+| `gamma` | 정밀화(딥러닝) | 4.0 | 측지선 감마. ↑날카로운 경계/↓부드러움 |
+| `guided_radius` | 정밀화(룰 폴백) | 8 | 가이디드 필터 반경(폴백 시) |
+| `guided_eps` | 정밀화(룰 폴백) | 0.001 | 가이디드 필터 평활 강도(폴백 시) |
+
+**재로딩(scope=reload, 적용 시 캐시 플러시·파일 저장)** — `POST /api/settings`.
+
+| id | 기본 | 의미 |
+|---|---|---|
+| `SAM2_CHECKPOINT` | "" | SAM2 체크포인트(.pt) 경로(필수) |
+| `SAM2_MODEL_CFG` | "" | 모델 config(빈 값=기본 hiera_l) |
+| `SAM2_DEVICE` | "" | cuda/cpu/자동 |
+| `SAMREFINER_SAM_CHECKPOINT` | "" | SAM v1 체크포인트(.pth) — 없으면 룰 폴백 |
+| `SAMREFINER_MODEL_TYPE` | vit_h | SAM v1 백본(체크포인트와 일치) |
+| `SAMREFINER_DEVICE` | "" | 빈 값=SAM2_DEVICE 따름 |
+| `SAMREFINER_USE_HQ` | false | HQ-SAM 사용(timm==0.6.13 필요) |
+
+> 재로딩 키는 `runtime_settings.RELOAD_KEYS`에 포함되어야 `/api/settings`가 수용한다.
+> SAM2 생성기·SAM v1 모델 캐시는 키 변경 시 다음 추론에 재적재된다.
+
+---
+
+## 7. 데이터 계약 (스키마)
+
+```python
+SegmentRegion:
+  id: int                 # 1,2,3…
+  name: str = ""          # 사용자 지정(초기 빈 값)
+  is_roi: bool = True     # ROI / Background
+  points: list[Point]     # 영역 윤곽(원본 픽셀 좌표)
+  color: str              # 표시 색(PALETTE 순환)
+
+SegmentResponse:          # run_segmentation이 패키징(엔진은 segments만 생성)
+  segments: list[SegmentRegion]
+  note: str               # 레인·IoU 리포트 포함(refinement_note/comparison_report 반영)
+  model: str = "mock"     # 실제 사용 모델 id("sam2_refiner_dl")
+  model_label: str
+  fallback: bool          # SAM2 미가용/실패로 mock 대체 시 True
+```
+
+**폴백 의미론**(재구성 후에도 유지):
+- **실엔진 실행** ⟺ `fallback==False` ∧ `model=="sam2_refiner_dl"`.
+- **딥러닝 정밀화 실제 적용** ⟺ `refinement_note()`가 "SAMRefiner 딥러닝 정밀화 적용" ∧ `comparison_report()≠None`.
+- SAM2 미설치·예외면 `run_segmentation`이 mock으로 대체하고 `note`에 사유 표기.
+
+---
+
+## 8. 가용성 게이트 & 폴백 (2단계)
+
+이 모델은 **두 단계의 독립 게이트**를 가진다 — 선택 가능 여부(SAM2)와 정밀화 품질(SAMRefiner)을 분리.
+
+1. **선택 가능 게이트 = SAM2 기준**: `is_available() == sam2_available()` →
+   `torch 미설치` → `sam2 패키지 미설치` → `SAM2_CHECKPOINT 미설정` → `체크포인트 파일 없음` → None(가용).
+   SAM2가 안 되면 상위에서 **mock 분할로 폴백**.
+2. **정밀화 레인 게이트 = SAMRefiner 기준**: `samrefiner_available()` →
+   `torch`+`segment_anything`+`sam_refiner` import + SAM v1 체크포인트 존재. 하나라도 없으면
+   **룰베이스(OpenCV) 정밀화로 self-degrade**(미가용이 아니라 품질만 낮아짐).
+   - 룰베이스도 `cv2`가 없으면(개발 컨테이너) `refine_mask_edges`가 입력 마스크를 그대로 반환(정밀화 생략).
+
+> 즉, "SAM2 됨 + SAMRefiner 안 됨"이면 **선택은 되고 룰베이스로 동작**한다. 이 동작이
+> 사용자에게 보이도록 `refinement_note()`가 적용 레인을 채팅에 명시한다.
+
+---
+
+## 9. 현재 한계 (재구성 동기)
+
+1. **substitute 정밀화** — 진짜 SAM2Refiner(Alibaba)가 아니라 SAMRefiner(공개)를 쓴다. 알고리즘이 다르고
+   원논문 성능과 동일하지 않을 수 있다.
+2. **파일 I/O 우회** — `sam_refiner`가 `image_path`를 받아 매 호출 임시 PNG 저장/삭제. 디스크 I/O 오버헤드.
+3. **SAM v1 별도 적재** — 정밀화에 SAM v1(vit_h)을 따로 올려 메모리·시간 비용이 SAM2 단독보다 크다.
+4. **training-free** — 품목별 학습/적응이 없다(few-shot·도메인 적응 미지원).
+5. **레인 분기 하드코딩** — 딥러닝/룰의 2분기만. 다른 정밀화기(예: HQ-SAM 단독, 학습형) 끼우기 어렵다.
+6. **거친 마스크 의존** — SAM2가 영역 자체를 놓치면 정밀화로 복구 불가(1단계 품질이 상한).
+
+> 재구성 1순위: **정밀화 레인의 plugin화**(substitute 교체·다중 정밀화기), **파일 I/O 제거(메모리 직결)**,
+> **진짜 SAM2Refiner 공개 시 교체 경로** 확보.
+
+---
+
+## 10. 재구성 가이드 — raw code 기반(자유도·확장성)
+
+목표: 현 2단계 엔진을 **모듈 분해**해 (a) 분할 백본/정밀화기/후처리를 독립 교체 가능하게 하고,
+(b) substitute(SAMRefiner)를 진짜 SAM2Refiner나 자체 구현으로 점진 교체한다.
+**외부 계약(§4·§7)은 유지**하고 내부만 raw하게 재설계.
+
+### 10.1 권장 모듈 분해 (엔진 내부)
+
+```
+sam2refiner_dl/
+  backbone.py     # SAM2 분할(거친 마스크) — generate_sam2_masks를 raw 래핑, 마스크/guide/좌표 노출
+  refiner_base.py # Refiner 인터페이스: refine(infer_arr, masks, params) -> masks (전략 plugin)
+  refiner_samrefiner.py   # SAMRefiner 래퍼(현재 substitute)
+  refiner_rule.py         # OpenCV 가이디드 필터(현재 폴백)
+  refiner_alibaba.py      # (예정) 진짜 SAM2Refiner 공개 시
+  engine.py       # SAM2RefinerDLSegmentation: 백본+선택된 refiner 조립 + SegmentRegion 패키징(계약 유지)
+```
+
+각 정밀화기를 **전략(plugin) 인터페이스**로 두면 `params`로 런타임 선택 가능(예:
+`refine_mode = samrefiner|rule|hqsam|alibaba`). 새 정밀화기 = 클래스 하나 추가 + `parameters()`에 토글.
+
+### 10.2 업그레이드 로드맵 (난이도순)
+
+1. **정밀화기 전략화** — 현 if/else 2분기를 `refine_mode` 파라미터 + 레지스트리로(저난이도, 즉효).
+2. **파일 I/O 제거** — `sam_refiner`를 포크/패치해 ndarray 직접 입력(임시 PNG 제거) → 속도·동시성 개선.
+3. **HQ-SAM 단독 레인** — SAM v1 대신 HQ-SAM 백본 옵션을 독립 정밀화기로.
+4. **다중 정밀화 융합** — 룰+딥러닝 결과를 IoU/신뢰도로 영역별 선택(현재는 택일).
+5. **진짜 SAM2Refiner** — Alibaba 코드 공개 시 `refiner_alibaba.py`로 교체(인터페이스 동일).
+6. **few-shot 적응** — 정상 샘플 몇 장으로 정밀화 파라미터/프롬프트 보정.
+
+### 10.3 확장성 체크리스트 (재구성 시)
+
+- [ ] `parameters()`에 새 정밀화기 토글을 `ModelParameter`로 노출 → UI 자동 반영(코드 외 수정 0).
+- [ ] 새 재로딩 키는 `runtime_settings.RELOAD_KEYS`에 추가하고 캐시 플러시 대상에 등록.
+- [ ] `SegmentRegion`/`SegmentResponse` 필드는 추가만(기존 제거 금지) — 프런트 호환.
+- [ ] `refinement_note()`로 적용 레인을 항상 표면화(딥러닝/룰/substitute 종류 구분).
+- [ ] dev(미설치) 환경에서 **import만으로 크래시 금지**(지연 import 유지) — 테스트가 이를 검증.
+- [ ] SAM2 생성기·SAM 모델은 캐시(`_GENERATOR_CACHE`/`_SAM_CACHE` 패턴) — 매 요청 재로딩 금지.
+- [ ] SAM2 백본 헬퍼(`sam2_model.py`)는 공용 인프라 — 분할 로직 중복 구현 금지.
+
+---
+
+## 11. 검증 방법
+
+- **스크립트**: `python -m scripts.compare_refiners <품목이미지> [--max-regions 10]`
+  → `정밀화 레인` 출력 + (딥러닝 적용 시) 룰 vs 딥러닝 IoU 비교로 폴백 여부 판정(`scripts/compare_refiners.py`).
+- **벤치마크**: `python -m scripts.bench_segment <이미지> --model sam2_refiner_dl`(추론 시간·메모리).
+- **API**: `GET /api/segment/models` → `sam2_refiner_dl` `available` 여부 + `unavailable_reason`.
+- **UI**: 세그 드롭다운 `SAM2Refiner (딥러닝)` 선택 → ⚙ 파라미터 조정 → 분할 → 채팅 note의
+  정밀화 레인/IoU 비교 확인. (또는 채팅 "딥러닝 리파이너로 분할")
+- **dev 단위테스트**: `backend/tests/test_segmentation.py`의
+  `test_dl_model_registered`/`test_dl_model_falls_back_to_mock_in_dev`/`test_dl_refinement_note_reports_fallback_in_dev`/`test_compare_lanes_formats_iou_report` 등(등록·게이팅·폴백·IoU 리포트).
+
+---
+
+## 12. 파일·심볼 인덱스
+
+| 파일 | 핵심 심볼 |
+|---|---|
+| `backend/app/services/segmentation/sam2refiner_dl_model.py` | `SAM2RefinerDLSegmentation`, `_samrefiner_param_specs`, `guided_param_specs`, `_compare_lanes` |
+| `backend/app/services/segmentation/sam2_model.py` | **SAM2 백본(공용)**: `generate_sam2_masks`, `sam2_available`, `sam2_unavailable_reason`, `sam2_param_specs`, `_segment_from_polygon`, `_get_generator`, `_GENERATOR_CACHE` |
+| `backend/app/services/segmentation/samrefiner.py` | `run_samrefiner`, `samrefiner_available`, `_get_sam_model`, `_SAM_CACHE` |
+| `backend/app/services/segmentation/base.py` | `SegmentationModel`(ABC), `PALETTE` |
+| `backend/app/services/segmentation/registry.py` | `_MODELS`, `get_model`, `DEFAULT_MODEL="sam2_refiner_dl"` |
+| `backend/app/services/segmentation/__init__.py` | `run_segmentation`, `_mock_fallback` |
+| `backend/app/services/segmentation/commands.py` | `parse_segment_command`, `_MODEL_KEYWORDS` |
+| `backend/app/services/measurements.py` | `refine_mask_edges`(룰 폴백), `mask_to_polygon`, `measure_mask` |
+| `backend/app/services/model_params.py` | `pget` |
+| `backend/app/services/runtime_settings.py` | `get`, `RELOAD_KEYS` |
+| `backend/app/schemas.py` | `SegmentRegion`, `SegmentResponse`, `ModelParameter`, `Point` |
+| `backend/scripts/compare_refiners.py` | 룰 vs 딥러닝 정밀화 작동 검증 |
+| `backend/scripts/bench_segment.py` | 분할 성능 벤치마크 |
+
+*근거: 소스코드 기반 분석. 원 설계 의도는 `docs/기획서.md`의 세그멘테이션 절, ROI 원칙은 §9.2 참고.*

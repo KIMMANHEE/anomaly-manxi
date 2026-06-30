@@ -1,11 +1,13 @@
 """SAM2Refiner (딥러닝) — SAM2 분할 + SAMRefiner(ICLR'25) 딥러닝 경계 정밀화.
 
-드롭다운에서 택일하는 독립 선택 모델. 내부적으로 "SAM2로 분할 → SAMRefiner로 마스크
-경계를 딥러닝 정밀화"를 한 묶음으로 수행한다. 룰베이스 버전(`sam2_refiner`)과 SAM2 추론
-로직을 공유하되, 정밀화만 OpenCV 대신 SAMRefiner(SAM v1/HQ-SAM 가이드)를 쓴다.
+드롭다운에서 선택하는 메인 세그멘테이션 모델(현재 mock 외 유일한 실엔진). 내부적으로
+"SAM2로 거친 마스크 분할 → SAMRefiner로 마스크 경계를 딥러닝 정밀화"를 한 묶음으로
+수행한다. SAM2 추론은 `sam2_model`의 공용 백본 헬퍼를 쓰고, 정밀화는 SAMRefiner
+(SAM v1/HQ-SAM 가이드)로 한다.
 
 진짜 SAM2Refiner(Alibaba, ICCV 2025)는 소스 비공개라, 동일 목적의 공개 오픈소스 SAMRefiner를
-substitute로 사용한다. SAMRefiner/체크포인트가 설치돼 있지 않으면 룰베이스 정밀화로 폴백한다.
+substitute로 사용한다. SAMRefiner/체크포인트가 설치돼 있지 않으면, 추가 모델 없이 동작하는
+**룰베이스(OpenCV 가이디드 필터) 정밀화로 자동 폴백**해 항상 결과를 낸다.
 """
 from __future__ import annotations
 
@@ -25,8 +27,25 @@ from app.services.segmentation.sam2_model import (
     sam2_param_specs,
     sam2_unavailable_reason,
 )
-from app.services.segmentation.sam2refiner_model import guided_param_specs
 from app.services.segmentation.samrefiner import run_samrefiner, samrefiner_available
+
+
+def guided_param_specs() -> list[ModelParameter]:
+    """룰베이스 가이디드 필터 정밀화 파라미터(SAMRefiner 미설치 시 폴백 정밀화에 사용)."""
+    return [
+        ModelParameter(
+            id="guided_radius", label="가이디드 반경", group="정밀화(룰 폴백)",
+            default=8, min=1, max=20, step=1,
+            description="가이디드 필터 커널 반경(원본 에지로 경계 스냅).",
+            effect="↑ 더 넓게 에지에 맞춰 매끈 / ↓ 국소적·원래 마스크에 가깝게.",
+        ),
+        ModelParameter(
+            id="guided_eps", label="가이디드 eps", group="정밀화(룰 폴백)",
+            default=0.001, min=0.0001, max=0.1, step=0.0001,
+            description="가이디드 필터 평활 강도(eps).",
+            effect="↑ 더 매끄럽지만 디테일 손실 / ↓ 에지 디테일 보존, 잡음 민감.",
+        ),
+    ]
 
 
 def _samrefiner_param_specs() -> list[ModelParameter]:

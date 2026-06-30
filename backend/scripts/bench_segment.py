@@ -1,7 +1,7 @@
 """세그멘테이션 성능 벤치마크(사용자 GPU PC용).
 
 사용법:
-    python -m scripts.bench_segment <이미지경로> [--model sam2] [--max-regions 10] [--runs 3]
+    python -m scripts.bench_segment <이미지경로> [--model sam2_refiner_dl] [--max-regions 10] [--runs 3]
 
 출력: 모델 가용 여부, 영역 수, 추론 소요시간(ms, 평균/최소), (CUDA 시) GPU 메모리.
 SAM2 미설치 시 mock으로 fallback 되어 워크플로우만 측정된다.
@@ -20,7 +20,7 @@ from app.services.segmentation.registry import get_model
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("image")
-    ap.add_argument("--model", default="sam2")
+    ap.add_argument("--model", default="sam2_refiner_dl")
     ap.add_argument("--max-regions", type=int, default=10)
     ap.add_argument("--runs", type=int, default=3)
     args = ap.parse_args()

@@ -1,7 +1,12 @@
-"""SAM2 (Segment Anything Model 2) 자동 분할.
+"""SAM2 백본 — 공용 분할 헬퍼(드롭다운 단독 모델 아님).
+
+SAM2(Segment Anything Model 2)로 거친 마스크를 생성하는 **공용 인프라**다. 단독 선택
+모델은 제거됐고, 현재 이 헬퍼들은 오직 `SAM2Refiner(딥러닝)`(`sam2_refiner_dl`)의
+"1단계 분할" 용도로만 쓰인다. 분할 결과(거친 마스크)는 이후 SAMRefiner 딥러닝 정밀화
+(또는 룰베이스 폴백)로 다듬어진다.
 
 선택(optional) 의존성: torch + sam2(facebookresearch) + 체크포인트.
-설치되어 있고 체크포인트가 있으면 실제 추론, 아니면 `is_available()=False`로
+설치되어 있고 체크포인트가 있으면 실제 추론, 아니면 `sam2_available()=False`로
 상위에서 mock fallback 한다. (사용자 RTX3090 PC에서 실제 동작)
 
 환경 변수:
@@ -19,10 +24,9 @@ import os
 from PIL import Image
 
 from app.schemas import ModelParameter, Point, SegmentRegion
-from app.services.measurements import mask_to_polygon
 from app.services.model_params import pget
 from app.services import runtime_settings
-from app.services.segmentation.base import PALETTE, SegmentationModel
+from app.services.segmentation.base import PALETTE
 
 # SAM2 자동 마스크 생성기 노브의 라이브 오버라이드 키 → (cast, SAM2 라이브러리 기본값)
 _GEN_KNOBS = {
@@ -139,7 +143,7 @@ def generate_sam2_masks(image: Image.Image, max_regions: int, params: dict | Non
     """SAM2 자동 분할 → 면적 상위 max_regions개 마스크.
 
     다운스케일(SAM2_MAX_SIDE)·OOM 재시도·배경 제외·상위 N 선택을 공통 처리해
-    SAM2Segmentation과 SAM2RefinerSegmentation이 함께 쓴다.
+    SAM2Refiner(딥러닝)의 분할 단계가 쓴다(공용 백본).
 
     반환: (masks, infer_arr, inv_scale, orig_w, orig_h)
       - masks    : SAM2 마스크 dict 리스트(추론 해상도 좌표계).
@@ -203,47 +207,6 @@ def generate_sam2_masks(image: Image.Image, max_regions: int, params: dict | Non
     masks = masks[: max(1, int(max_regions))]
 
     return masks, arr, inv, orig_w, orig_h
-
-
-class SAM2Segmentation(SegmentationModel):
-    id = "sam2"
-    label = "SAM2"
-    status = "implemented"
-    features = (
-        "Meta의 Segment Anything Model 2. Hiera ViT 백본 기반 클래스 무관(class-agnostic) "
-        "자동 분할(Segment-Everything). 프롬프트 없이 이미지 전체를 영역으로 나눈다."
-    )
-    use_cases = "검사 이미지를 부품/배경 영역으로 빠르게 자동 분할해 ROI 후보를 얻을 때."
-    expected_effects = (
-        "GPU에서 빠른 추론과 높은 일반화 성능. 초고해상도는 리사이즈로 미세 에지가 "
-        "다소 뭉개질 수 있어, 정밀 경계는 SAM2Refiner로 보완 예정."
-    )
-    requires = ("torch", "sam2")
-
-    def is_available(self) -> bool:
-        return sam2_available()
-
-    def unavailable_reason(self) -> str | None:
-        return sam2_unavailable_reason()
-
-    def parameters(self) -> list[ModelParameter]:
-        return sam2_param_specs()
-
-    def segment(
-        self, image: Image.Image, max_regions: int, params: dict | None = None
-    ) -> list[SegmentRegion]:
-        import numpy as np
-
-        masks, _arr, inv, orig_w, orig_h = generate_sam2_masks(image, max_regions, params)
-        segments: list[SegmentRegion] = []
-        for i, m in enumerate(masks):
-            poly = mask_to_polygon(np.asarray(m["segmentation"], dtype=bool))
-            if len(poly) < 3:
-                continue
-            segments.append(
-                _segment_from_polygon(poly, inv, orig_w, orig_h, len(segments) + 1, i)
-            )
-        return segments
 
 
 def _segment_from_polygon(

@@ -81,8 +81,11 @@ def test_train_keys_present_and_persist_without_flush(monkeypatch, tmp_path):
 
 
 def test_models_expose_reload_params():
-    reload_ids = {p.id for p in get_seg_model("sam2").parameters() if p.scope == "reload"}
+    # SAM2 백본의 재로딩 파라미터가 딥러닝 리파이너 스키마에 그대로 노출된다.
+    reload_ids = {
+        p.id for p in get_seg_model("sam2_refiner_dl").parameters() if p.scope == "reload"
+    }
     assert {"SAM2_CHECKPOINT", "SAM2_MODEL_CFG", "SAM2_DEVICE"}.issubset(reload_ids)
     # 모든 파라미터는 의미·기대효과 보유(UI 표시)
-    for p in get_seg_model("sam2").parameters():
+    for p in get_seg_model("sam2_refiner_dl").parameters():
         assert p.description and p.effect

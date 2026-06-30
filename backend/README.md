@@ -47,8 +47,7 @@ app/
     segmentation/      # ROI 세그멘테이션 모델 레지스트리
       base.py          #   SegmentationModel 추상 인터페이스 + 색상 팔레트
       mock_model.py    #   numpy mock 분할(항상 가용)
-      sam2_model.py    #   SAM2 실제 추론(optional: torch/sam2/체크포인트)
-      planned_models.py#   SAM2Refiner/SAM3/EdgeSAM 메타데이터(구현 예정)
+      sam2_model.py    #   SAM2 백본(공용 분할 헬퍼: optional torch/sam2/체크포인트)
       registry.py      #   모델 등록/조회 (새 모델 추가 지점)
       commands.py      #   채팅 명령 → SegmentOp 파싱
 scripts/

@@ -123,7 +123,7 @@ class ModelParameter(BaseModel):
 
 # 세그멘테이션 모델 메타데이터(드롭다운 + 채팅 설명용)
 class SegmentModelInfo(BaseModel):
-    id: str                       # "sam2", "sam2_refiner", "sam3", "edge_sam", "mock"
+    id: str                       # "sam2_refiner_dl", "mock"
     label: str                    # 표시 이름
     status: Literal["implemented", "planned"]  # 실제 구현 여부
     available: bool               # 현재 환경에서 추론 가능(의존성+체크포인트)
