@@ -17,18 +17,28 @@ logger = logging.getLogger(__name__)
 _IMG_EXT = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp")
 
 
+_MASK_EXT = (".png", ".tif", ".tiff", ".bmp")  # 마스크는 보통 PNG(무손실). jpg는 이미지로 간주.
+
+
 def _list_pairs(image_dir: str, mask_dir: str) -> list[tuple[str, str]]:
-    """image_dir/mask_dir에서 같은 stem의 (이미지, 마스크) 쌍을 모은다."""
+    """image_dir/mask_dir에서 같은 stem의 (이미지, 마스크) 쌍을 **재귀 탐색**으로 모은다.
+
+    HQSeg-44K처럼 6개 데이터셋이 중첩 폴더(im/gt 등)로 들어있어도 동작하도록, mask_dir를 재귀로
+    훑어 stem→마스크 경로 인덱스를 만든 뒤 이미지와 stem으로 매칭한다(같은 root를 양쪽에 줘도 됨).
+    stem 충돌 시 먼저 발견된 마스크 사용(경고는 호출부 카운트로 충분).
+    """
+    mask_index: dict[str, str] = {}
+    for mp in glob(os.path.join(mask_dir, "**", "*"), recursive=True):
+        if mp.lower().endswith(_MASK_EXT):
+            mask_index.setdefault(os.path.splitext(os.path.basename(mp))[0], mp)
+
     pairs: list[tuple[str, str]] = []
     for ip in sorted(glob(os.path.join(image_dir, "**", "*"), recursive=True)):
         if not ip.lower().endswith(_IMG_EXT):
             continue
-        stem = os.path.splitext(os.path.basename(ip))[0]
-        for ext in (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"):
-            mp = os.path.join(mask_dir, stem + ext)
-            if os.path.isfile(mp):
-                pairs.append((ip, mp))
-                break
+        mp = mask_index.get(os.path.splitext(os.path.basename(ip))[0])
+        if mp and os.path.abspath(mp) != os.path.abspath(ip):
+            pairs.append((ip, mp))
     return pairs
 
 
