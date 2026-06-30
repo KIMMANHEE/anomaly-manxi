@@ -149,3 +149,97 @@ export async function postDetect(
   if (!r.ok) throw new Error(`detect 실패: ${r.status}`);
   return r.json();
 }
+
+// ---------- 학습 콘솔(/api/train) ----------
+export interface TrainStartParams {
+  normal_dir: string;
+  out: string;
+  val_normal_dir?: string | null;
+  imagenet_dir?: string;
+  teacher_dir?: string | null;
+  model_size?: "small" | "medium";
+  image_size?: number;
+  iterations?: number;
+  lr?: number;
+  weight_decay?: number;
+  quantile_a?: number;
+  quantile_b?: number;
+  padding?: boolean;
+  pad_maps?: boolean;
+  device?: string | null;
+}
+
+export interface TrainMetric {
+  step: number;
+  loss: number;
+  st: number;
+  ae: number;
+  stae: number;
+  lr: number;
+}
+
+export interface TrainStatus {
+  state: string;
+  phase: string;
+  step: number;
+  total: number;
+  progress: number;
+  metrics: TrainMetric[];
+  out_path: string | null;
+  error: string | null;
+  elapsed_sec: number | null;
+  params: Record<string, unknown>;
+  available: boolean;
+  unavailable_reason: string | null;
+}
+
+export interface DatasetListing {
+  path: string;
+  exists: boolean;
+  dirs: string[];
+  image_count: number;
+  thumbnails: string[];
+}
+
+export async function listDatasets(path: string): Promise<DatasetListing> {
+  const r = await fetch(`/api/train/datasets?path=${encodeURIComponent(path)}`);
+  if (!r.ok) throw new Error(`datasets 조회 실패: ${r.status}`);
+  return r.json();
+}
+
+export async function getTrainStatus(): Promise<TrainStatus> {
+  const r = await fetch("/api/train/status");
+  if (!r.ok) throw new Error(`train/status 실패: ${r.status}`);
+  return r.json();
+}
+
+export async function startTrain(params: TrainStartParams): Promise<TrainStatus> {
+  const r = await fetch("/api/train/start", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(params),
+  });
+  if (!r.ok) {
+    const detail = await r.json().catch(() => ({}));
+    throw new Error(detail.detail || `train/start 실패: ${r.status}`);
+  }
+  return r.json();
+}
+
+async function trainControl(ep: "pause" | "resume" | "stop"): Promise<TrainStatus> {
+  const r = await fetch(`/api/train/${ep}`, { method: "POST" });
+  if (!r.ok) throw new Error(`train/${ep} 실패: ${r.status}`);
+  return r.json();
+}
+export const pauseTrain = () => trainControl("pause");
+export const resumeTrain = () => trainControl("resume");
+export const stopTrain = () => trainControl("stop");
+
+export async function applyTrainedModel(): Promise<{ applied: string }> {
+  const r = await fetch("/api/train/apply", { method: "POST" });
+  if (!r.ok) {
+    const detail = await r.json().catch(() => ({}));
+    throw new Error(detail.detail || `train/apply 실패: ${r.status}`);
+  }
+  return r.json();
+}

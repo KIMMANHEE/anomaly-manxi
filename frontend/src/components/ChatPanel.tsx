@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { postChat } from "../lib/api";
 import { useAppStore } from "../store/useAppStore";
 import ModelParametersPanel from "./ModelParametersPanel";
+import TrainingConsole from "./TrainingConsole";
 
 export default function ChatPanel() {
   const messages = useAppStore((s) => s.messages);
@@ -23,6 +24,7 @@ export default function ChatPanel() {
   // ⚙ 파라미터 팝오버: 토글(⚙)·✕·Esc로만 여닫고 바깥 클릭으로는 닫지 않는다
   // (검사 반복 루프에서 "확정 & 검사"를 눌러도 패널이 유지되도록).
   const [showParams, setShowParams] = useState(false);
+  const [showTrain, setShowTrain] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -97,6 +99,9 @@ export default function ChatPanel() {
           >
             ⚙ 파라미터
           </button>
+          <button className="tool" onClick={() => setShowTrain(true)} title="EfficientAD 학습 콘솔">
+            🎓 학습
+          </button>
           <button className="tool" onClick={onClear} disabled={busy}>
             clear
           </button>
@@ -138,6 +143,7 @@ export default function ChatPanel() {
           보내기
         </button>
       </div>
+      <TrainingConsole open={showTrain} onClose={() => setShowTrain(false)} />
     </div>
   );
 }
