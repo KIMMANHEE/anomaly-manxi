@@ -111,9 +111,10 @@ class SAM2Backbone:
             high_res_features=self._feats["high_res_feats"],
         )
         # SAM2 mask decoder는 (low_res_masks, iou, sam_tokens, object_score, ...) 형태를 반환.
+        # low_res_masks(1,1,256,256)는 **coarse 프롬프트로 조건화된** SAM2 1차 정제 마스크 →
+        # MR의 핵심 입력(이게 있어야 출력이 프롬프트에 반응). Phase 1은 이 값을 사용한다.
         low_res_masks = out[0]
-        # object embedding은 디코더의 upscaled feature. SAM2가 직접 반환하지 않으면 high_res_feats[0]
-        # (256²)를 obj_embed proxy로 사용(MR이 어차피 multi-scale을 다시 융합). ★검증 포인트.
+        # obj_embed proxy(256² high-res feature) — Phase 1 MR은 미사용, Phase 3 PR 모듈용으로 함께 반환.
         obj_embed = self._feats["high_res_feats"][0]
         return obj_embed, low_res_masks
 
