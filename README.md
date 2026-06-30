@@ -34,9 +34,9 @@ anomaly-manxi/
 ## 개발 단계
 
 - **Phase 1 (완료)**: UI 전체 + 이미지/폴더 드래그드롭 + 다중 명명 세그먼트 ROI 워크플로우 + 채팅 + **mock 검출**. GPU 불필요.
-- **Phase 2 (완료)**: ROI 세그멘테이션 **모델 선택** — **SAM2Refiner(딥러닝) 단일 실엔진 구현·GPU 검증 완료**(내부적으로 SAM2 백본 분할 → SAMRefiner 정밀화, 미설치 시 룰베이스 폴백. 아래 표).
+- **Phase 2 (완료)**: ROI 세그멘테이션 **모델 선택** — **SAM2Refiner 단일 실엔진 구현·GPU 검증 완료**(내부적으로 SAM2 백본 분할 → SAMRefiner 정밀화, 미설치 시 룰베이스 폴백. 아래 표).
 - **Phase 3 (진행 중)**: 실제 anomaly detection(PyTorch). **EfficientAD(raw torch 재구현, anomalib 비의존) 구현** — 품목별 정상 학습 → ms급 추론 → ROI 교집합 측정. 이후 Dinomaly2(few-shot)·결함 type 분류 예정. 아래 [결함 검출](#결함-검출--efficientad-phase-3a) 참고.
-- **모델 파라미터 컨트롤 패널**: ROI 뷰어 **⚙ 파라미터**에서 각 모델(SAM2Refiner(딥러닝)/EfficientAD)의 튜닝 파라미터를 UI에서 확인·조정(라이브)하고 체크포인트·디바이스를 교체(재로딩)한다. 아래 [모델 파라미터 컨트롤](#모델-파라미터-컨트롤-패널) 참고.
+- **모델 파라미터 컨트롤 패널**: ROI 뷰어 **⚙ 파라미터**에서 각 모델(SAM2Refiner/EfficientAD)의 튜닝 파라미터를 UI에서 확인·조정(라이브)하고 체크포인트·디바이스를 교체(재로딩)한다. 아래 [모델 파라미터 컨트롤](#모델-파라미터-컨트롤-패널) 참고.
 - **Phase 4 (선택)**: Electron 데스크톱 패키징.
 
 ## ROI 세그멘테이션 모델
@@ -47,16 +47,16 @@ ROI 뷰어 상단 드롭다운에서 모델을, 옆 입력란에서 **분할 영
 
 | 모델 | 상태 | 특징 | 기대효과 |
 |---|---|---|---|
-| **SAM2Refiner (딥러닝)** | 구현(기본) | SAM2 백본으로 class-agnostic 자동 분할(Segment-Everything) 후 SAMRefiner(ICLR'25, SAM v1/HQ-SAM 가이드)로 마스크 경계를 딥러닝 정밀화(training-free) | SAM2의 256×256 보간으로 뭉개진 경계를 실제 에지에 정렬 → 경계 정확도 향상. SAM v1 추가 적재로 비용↑. SAMRefiner 미설치 시 내부 룰베이스 정밀화(가이디드 필터·모폴로지)로 자동 폴백 |
+| **SAM2Refiner** | 구현(기본) | SAM2 백본으로 class-agnostic 자동 분할(Segment-Everything) 후 SAMRefiner(ICLR'25, SAM v1/HQ-SAM 가이드)로 마스크 경계를 딥러닝 정밀화(training-free) | SAM2의 256×256 보간으로 뭉개진 경계를 실제 에지에 정렬 → 경계 정확도 향상. SAM v1 추가 적재로 비용↑. SAMRefiner 미설치 시 내부 룰베이스 정밀화(가이디드 필터·모폴로지)로 자동 폴백 |
 | **mock** | 구현 | GPU 없이 워크플로우 확인용 합성 분할 | 의존성/체크포인트 없이 전체 ROI 워크플로우 검증 |
 
 > **동작 방식:** 모델 추론에 필요한 라이브러리(torch/sam2)·체크포인트가 없으면 `/api/segment`는
 > 자동으로 **mock 분할로 fallback** 한다(개발 환경에서 워크플로우 확인용). 새 모델은
 > `backend/app/services/segmentation/`에 클래스를 추가하고 `registry.py`에 등록하면 된다.
 
-### SAM2Refiner(딥러닝) 분할 백본 실제 사용 (GPU PC) — 검증된 설치 절차
+### SAM2Refiner 분할 백본 실제 사용 (GPU PC) — 검증된 설치 절차
 
-RTX 3090 등 CUDA GPU가 있는 PC에서 SAM2Refiner(딥러닝)의 **1단계 분할 백본인 SAM2** 추론을 켜는 전체 절차. (RTX 3090 24GB · Ubuntu 25.10에서 검증)
+RTX 3090 등 CUDA GPU가 있는 PC에서 SAM2Refiner의 **1단계 분할 백본인 SAM2** 추론을 켜는 전체 절차. (RTX 3090 24GB · Ubuntu 25.10에서 검증)
 
 > **⚠️ 사전 체크 — Python 버전:** PyTorch는 **Python 3.11~3.13** 휠만 제공한다(현재 **3.14 미지원**).
 > OS 기본 Python이 3.14(예: Ubuntu 25.10)이면 `apt`엔 3.12가 없으므로 아래처럼 **`uv`로 3.12 전용 venv**를 만든다.
@@ -133,11 +133,11 @@ export SAM2_MAX_SIDE=2048   # 기본값. 메모리 부족 시 1536/1024로 낮�
 ```
 
 - 다운스케일 후에도 OOM이면 캐시를 비우고 **절반 크기로 1회 자동 재시도**한다.
-- 트레이드오프: 리사이즈로 미세 에지가 다소 뭉개질 수 있다 → SAM2Refiner(딥러닝)의 **정밀화 단계**가 경계를 원본 에지에 다시 스냅해 보완한다(아래).
+- 트레이드오프: 리사이즈로 미세 에지가 다소 뭉개질 수 있다 → SAM2Refiner의 **정밀화 단계**가 경계를 원본 에지에 다시 스냅해 보완한다(아래).
 
 ##### 내부 룰베이스 정밀화 — SAMRefiner 미설치 시 폴백
 
-SAM2Refiner(딥러닝)는 SAMRefiner가 설치되지 않으면 **내부 룰베이스 정밀화로 자동 폴백**한다. 이 폴백은
+SAM2Refiner는 SAMRefiner가 설치되지 않으면 **내부 룰베이스 정밀화로 자동 폴백**한다. 이 폴백은
 SAM2 백본 분할과 **같은 설치/체크포인트**를 쓰며 추가 다운로드가 없다. 백본으로 분할한 뒤
 각 마스크 경계를 **원본 이미지 에지에 스냅**(가이디드 필터 → 모폴로지 → 최대 연결요소)해
 SAM2 백본의 256×256 보간으로 뭉개진 경계를 다듬는다.
@@ -150,9 +150,9 @@ export SAM2REFINER_GUIDED_RADIUS=8     # 가이디드 필터 반경(클수록 �
 export SAM2REFINER_GUIDED_EPS=0.001    # 에지 보존 강도(작을수록 에지에 더 민감). 기본 1e-3
 ```
 
-##### SAM2Refiner (딥러닝) 정밀화 — SAMRefiner(ICLR'25) 연동 (선택)
+##### SAM2Refiner 정밀화 — SAMRefiner(ICLR'25) 연동 (선택)
 
-`SAM2Refiner (딥러닝)`은 SAM2 백본의 거친 마스크를 **SAMRefiner**(공개 오픈소스 `linyq2117/samrefiner`,
+`SAM2Refiner`은 SAM2 백본의 거친 마스크를 **SAMRefiner**(공개 오픈소스 `linyq2117/samrefiner`,
 SAM v1/HQ-SAM 가이드 + 측지선 거리 맵, training-free)로 정밀화한다. 진짜 SAM2Refiner(Alibaba,
 ICCV'25)는 **소스 비공개**라 동일 목적의 SAMRefiner를 substitute로 쓴다(추후 공개 시 교체).
 **설치 안 하면 자동으로 룰베이스 정밀화로 폴백**하므로 선택 사항이다.
@@ -191,11 +191,11 @@ export PYTHONPATH=$BK/samrefiner:$PYTHONPATH
 
 ```bash
 curl -s http://localhost:8000/api/segment/models | python3 -m json.tool | head
-#  → sam2_refiner_dl 항목의 "available": true 이면 성공. UI 드롭다운에서 "(미설치)"가 사라진다.
+#  → sam2_refiner 항목의 "available": true 이면 성공. UI 드롭다운에서 "(미설치)"가 사라진다.
 
-python -m scripts.bench_segment <검사이미지.png> --model sam2_refiner_dl --max-regions 10 --runs 3
+python -m scripts.bench_segment <검사이미지.png> --model sam2_refiner --max-regions 10 --runs 3
 #  → 영역 수 · 추론 시간(ms) · GPU 최대 메모리 출력
-#  (등록 모델은 sam2_refiner_dl · mock 뿐 — SAM2는 이 엔진의 내부 분할 백본)
+#  (등록 모델은 sam2_refiner · mock 뿐 — SAM2는 이 엔진의 내부 분할 백본)
 
 ```
 
@@ -211,16 +211,16 @@ git checkout main && git pull origin main        # 최신 코드 반영(선택)
 cd backend
 BK=$PWD
 
-# SAM2Refiner(딥러닝)까지 켜려면 run_sam2.sh 전에 SAMRefiner env를 export
+# SAM2Refiner까지 켜려면 run_sam2.sh 전에 SAMRefiner env를 export
 #   (SAM2 체크포인트 env는 run_sam2.sh가 자동 설정)
 export SAMREFINER_SAM_CHECKPOINT=$BK/samrefiner/sam_vit_h_4b8939.pth
 export SAMREFINER_MODEL_TYPE=vit_h
 export PYTHONPATH=$BK/samrefiner:$PYTHONPATH      # 'from sam_refiner import sam_refiner' 가 되도록
 export SAMREFINER_DEVICE=cpu                      # FastGeodis가 CPU 빌드면 필수(아니면 RuntimeError)
-#   ↑ 위 4줄을 생략하면 sam2_refiner_dl 은 룰베이스 정밀화로 자동 폴백(서버는 정상 동작)
+#   ↑ 위 4줄을 생략하면 sam2_refiner 은 룰베이스 정밀화로 자동 폴백(서버는 정상 동작)
 
 ./run_sam2.sh                                     # .venv-gpu + 체크포인트 env + uvicorn(8000)
-#   콘솔에 'SAM2Refiner(딥러닝) 활성'이 찍히면 정상
+#   콘솔에 'SAM2Refiner 활성'이 찍히면 정상
 
 # ── 터미널 2 — 프런트엔드 ──────────────────────────────────────
 cd ~/repo/anomaly_manxi/anomaly-manxi/frontend && npm run dev   # http://localhost:5173
@@ -228,12 +228,12 @@ cd ~/repo/anomaly_manxi/anomaly-manxi/frontend && npm run dev   # http://localho
 
 > 새 터미널을 열면 `export`가 초기화되므로, 백엔드는 항상 **위 env export → `./run_sam2.sh`** 순서로 켠다.
 
-##### SAM2Refiner(딥러닝) 실엔진 확인
+##### SAM2Refiner 실엔진 확인
 
 1. (선택) 가용성 확인 — `curl -s http://localhost:8000/api/segment/models | python3 -m json.tool`
-   에서 `sam2_refiner_dl`이 `"available": true`.
+   에서 `sam2_refiner`이 `"available": true`.
 2. `http://localhost:5173` 접속 → 검사 이미지를 좌측 뷰어에 드래그드롭.
-3. ROI 뷰어 상단 드롭다운에서 **SAM2Refiner (딥러닝)** 으로 분할(바꿀 때마다 자동 재분할):
+3. ROI 뷰어 상단 드롭다운에서 **SAM2Refiner** 으로 분할(바꿀 때마다 자동 재분할):
    - SAM2 백본 분할 → SAMRefiner 정밀화. 채팅에 `(SAMRefiner 딥러닝 정밀화 적용)`과 **룰베이스 폴백 대비 IoU 비교 블록**이
      자동 표시(`평균 IoU: 0.98xx · 다른 픽셀: …`). 첫 분할은 SAM v1을 CPU로 돌려 수십 초 걸릴 수 있다(정상).
    - 채팅으로도 가능: `"딥러닝 리파이너로 분할"`.
@@ -246,16 +246,16 @@ cd ~/repo/anomaly_manxi/anomaly-manxi/frontend && npm run dev   # http://localho
 브라우저에서 `http://localhost:5173` 접속 후:
 
 1. **백엔드 가용성 확인** — `curl -s http://localhost:8000/api/segment/models | python3 -m json.tool`
-   에서 `sam2_refiner_dl`의 `"available": true` 확인(SAM2 백본만 되면 true, 실제 딥러닝 정밀화는 SAMRefiner 설치 시).
+   에서 `sam2_refiner`의 `"available": true` 확인(SAM2 백본만 되면 true, 실제 딥러닝 정밀화는 SAMRefiner 설치 시).
 2. **이미지 로드** — 검사 이미지(또는 폴더)를 좌측 뷰어에 드래그드롭하면 ROI 뷰어에 색상·번호 영역이 표시된다.
-3. **분할·비교** — ROI 뷰어 상단 드롭다운에서 **SAM2Refiner (딥러닝)** 으로 재분할한다. 같은 이미지로:
+3. **분할·비교** — ROI 뷰어 상단 드롭다운에서 **SAM2Refiner** 으로 재분할한다. 같은 이미지로:
    - SAM2 백본 분할 → SAMRefiner 정밀화 결과를, **룰베이스 폴백** 결과와 경계를 육안/IoU 비교.
    - 채팅으로도 가능: `"딥러닝 리파이너로 분할"`, `"영역 8개로"`.
    - 딥러닝 모델은 응답 note에 적용된 정밀화 레인이 표시된다 — `(SAMRefiner 딥러닝 정밀화 적용)`이면
      실작동, `(SAMRefiner 미설치 → 룰베이스 정밀화로 폴백)`이면 폴백이다(로그를 보지 않아도 화면에서 확인).
    - 딥러닝이 실제 적용되면 **채팅에 룰베이스 대비 IoU 비교가 자동으로 함께 표시**된다(육안 비교 불필요):
      ```
-     SAM2Refiner (딥러닝) 모델로 4개 영역을 분할했습니다. (SAMRefiner 딥러닝 정밀화 적용)
+     SAM2Refiner 모델로 4개 영역을 분할했습니다. (SAMRefiner 딥러닝 정밀화 적용)
 
      영역별 IoU(룰베이스 vs 딥러닝):
        영역 1: IoU=0.9902
@@ -266,7 +266,7 @@ cd ~/repo/anomaly_manxi/anomaly-manxi/frontend && npm run dev   # http://localho
 4. **(CLI 대안) 딥러닝 실작동 검증** —
    `cd backend && python -m scripts.compare_refiners <이미지.png>` 로 룰베이스 vs 딥러닝 마스크를 수치 비교한다.
    폴백 시 둘은 같은 정밀화를 쓰므로 **IoU=1.000·diff=0(동일) ⇒ 딥러닝 미작동**, 조금이라도 다르면 ⇒ 실작동이다.
-5. **속도·메모리 측정** — `python -m scripts.bench_segment <이미지.png> --model sam2_refiner_dl --runs 3`.
+5. **속도·메모리 측정** — `python -m scripts.bench_segment <이미지.png> --model sam2_refiner --runs 3`.
    딥러닝은 SAM2+SAM v1 동시 적재라 가장 느리고 메모리가 크다(룰베이스는 추가 모델 없음).
 6. **폴백 원인 점검** — 폴백으로 판정되면 서버 로그의 `SAMRefiner 미설치 → 룰베이스 정밀화로 폴백` 경고와 함께,
    아래 셋이 모두 충족됐는지 확인: `import torch / segment_anything / sam_refiner` 가능 + `SAMREFINER_SAM_CHECKPOINT` 파일 존재.
@@ -282,8 +282,8 @@ cd ~/repo/anomaly_manxi/anomaly-manxi/frontend && npm run dev   # http://localho
 | `torch.cuda.is_available()` → `False` | 드라이버/CUDA 불일치 → `nvidia-smi`의 CUDA 버전에 맞는 `cuXXX` 인덱스로 torch 재설치 |
 | 초고해상도 이미지에서 `CUDA out of memory`(수십 GB 할당 시도) | 입력이 너무 큼. `SAM2_MAX_SIDE`를 낮춘다(예: `export SAM2_MAX_SIDE=1536`). 위 [초고해상도 이미지 다운스케일](#초고해상도-이미지--다운스케일sam2_max_side) 참고 |
 | 첫 분할에서 `CUDA out of memory` | large 대신 `sam2.1_hiera_base_plus.pt` + `SAM2_MODEL_CFG=...sam2.1_hiera_b+.yaml`, 또는 `SAM2_MAX_SIDE`를 낮춤 |
-| SAM2Refiner(딥러닝)를 골랐는데 채팅에 "… 사용할 수 없어 … mock 분할로 대체" | SAM2 백본 적재 실패 — (1) `.venv-gpu`가 아닌 mock용 `.venv`로 실행, 또는 (2) `SAM2_CHECKPOINT` 미설정/파일 없음. `./run_sam2.sh`로 실행하고 `/api/segment/models`에서 sam2_refiner_dl `available:true` 확인 |
-| `SAM2Refiner (딥러닝)`을 골랐는데 룰베이스처럼 보임 | SAMRefiner 미설치/체크포인트 없음 → 의도된 룰베이스 폴백. 서버 로그의 `룰베이스 정밀화로 폴백` 확인 후, `SAMREFINER_SAM_CHECKPOINT`와 `from sam_refiner import sam_refiner` import 경로(PYTHONPATH)를 점검. `compare_refiners`로 `IoU<1.0`이면 실작동 |
+| SAM2Refiner를 골랐는데 채팅에 "… 사용할 수 없어 … mock 분할로 대체" | SAM2 백본 적재 실패 — (1) `.venv-gpu`가 아닌 mock용 `.venv`로 실행, 또는 (2) `SAM2_CHECKPOINT` 미설정/파일 없음. `./run_sam2.sh`로 실행하고 `/api/segment/models`에서 sam2_refiner `available:true` 확인 |
+| `SAM2Refiner`을 골랐는데 룰베이스처럼 보임 | SAMRefiner 미설치/체크포인트 없음 → 의도된 룰베이스 폴백. 서버 로그의 `룰베이스 정밀화로 폴백` 확인 후, `SAMREFINER_SAM_CHECKPOINT`와 `from sam_refiner import sam_refiner` import 경로(PYTHONPATH)를 점검. `compare_refiners`로 `IoU<1.0`이면 실작동 |
 | 딥러닝 정밀화에서 `ModuleNotFoundError: No module named 'matplotlib'`(또는 다른 모듈) | SAMRefiner가 의존성을 명시하지 않아 누락된 것. `uv pip install matplotlib`(필요 모듈명) 후 재시도 |
 | 딥러닝 정밀화에서 `RuntimeError: Not compiled with CUDA support`(FastGeodis) | FastGeodis가 nvcc 부재로 **CPU 전용** 빌드됨. 빠른 해결 `export SAMREFINER_DEVICE=cpu`(정밀화만 CPU). GPU 가속은 nvcc 설치 후 `uv pip install FastGeodis --no-build-isolation --no-cache-dir --force-reinstall`로 재빌드 |
 | 딥러닝 note가 `(딥러닝 정밀화 적용)`인데 결과가 룰베이스와 같음 | 런타임 폴백이 직전엔 설정 기준 예측으로 표시됐을 수 있음 → 현재는 실행 후 `(런타임 오류 → 룰베이스로 폴백)`으로 정정 표시. 서버 로그 `SAMRefiner 정밀화 실패`의 스택트레이스로 원인(예: 위 FastGeodis) 확인 |
@@ -345,8 +345,8 @@ ROI 뷰어 툴바의 **⚙ 파라미터** 버튼을 누르면 선택된 분할/�
 
 - **라이브 파라미터**(요청마다·즉시 반영, 서버 무상태): 슬라이더/입력으로 바꾸면 다음 분할/검사부터 적용된다
   (값은 브라우저에 모델별 저장). 전송 경로는 `POST /api/segment`·`/api/detect`의 `params`(JSON) 폼.
-  - SAM2Refiner(딥러닝) 백본(SAM2): `points_per_side` · `pred_iou_thresh` · `stability_score_thresh` · `min_mask_region_area` · `max_side`
-  - SAM2Refiner(딥러닝) 정밀화: `iters` · `strength` · `gamma` / 룰 폴백: `guided_radius` · `guided_eps`
+  - SAM2Refiner 백본(SAM2): `points_per_side` · `pred_iou_thresh` · `stability_score_thresh` · `min_mask_region_area` · `max_side`
+  - SAM2Refiner 정밀화: `iters` · `strength` · `gamma` / 룰 폴백: `guided_radius` · `guided_eps`
   - EfficientAD: `threshold`(pred_mask 없을 때) · `min_component_size`
 - **재로딩 설정**(적용 버튼·전역·모델 재적재): 체크포인트·디바이스·`model_type`·`model_path`를 UI에서 바꿔
   **적용**하면 서버가 설정을 파일에 저장하고(재시작 후 유지) 해당 캐시를 비워 다음 추론에 재적재한다.
@@ -394,8 +394,8 @@ ROI 뷰어 툴바의 **⚙ 파라미터** 버튼을 누르면 선택된 분할/�
 |---|---|---|---|
 | UI·ROI 워크플로우·측정·표시 | 항상(GPU 불필요) | **Path A** | 화면 동작 |
 | mock 분할 / mock 검출 | 항상 | **Path A** | 드롭다운에서 `mock` |
-| SAM2Refiner(딥러닝) 자동 분할 (SAM2 백본) | torch+sam2+체크포인트 | **Path B** | `/api/segment/models` → `sam2_refiner_dl` `available:true` |
-| SAM2Refiner(딥러닝) 정밀화 실작동 | +segment_anything+sam_refiner+SAM v1 ckpt | **Path B** + SAMRefiner 설치 | 응답 note `(딥러닝 정밀화 적용)`(미설치 시 룰베이스 폴백) |
+| SAM2Refiner 자동 분할 (SAM2 백본) | torch+sam2+체크포인트 | **Path B** | `/api/segment/models` → `sam2_refiner` `available:true` |
+| SAM2Refiner 정밀화 실작동 | +segment_anything+sam_refiner+SAM v1 ckpt | **Path B** + SAMRefiner 설치 | 응답 note `(딥러닝 정밀화 적용)`(미설치 시 룰베이스 폴백) |
 | EfficientAD 결함 검출 | torch + 학습된 `.pt`(추론은 anomalib 불필요) | **Path B** + 품목 학습 | `/api/detect/models` → `efficient_ad` `available:true` |
 | 모델 파라미터 패널(라이브/재로딩) | 항상(백엔드+프런트만) | 추가 실행 없음 | ROI 뷰어 **⚙ 파라미터** |
 | 단일 서버 배포(dev 서버 없이) | 프런트 빌드 | **Path C** | `http://localhost:8000` 단독 |
@@ -439,21 +439,21 @@ npm run dev          # http://localhost:5173 (백엔드 8000으로 프록시)
 > ./run_all.sh               # .venv-gpu 활성화 + 모든 env + 가용성 출력 + uvicorn(8000)
 > # 다른 터미널: cd frontend && npm run dev
 > ```
-> 콘솔의 `✓ sam2_refiner_dl …`, `✓ efficient_ad …` 가 모두 ✓면 전체 기능이 켜진 것입니다
+> 콘솔의 `✓ sam2_refiner …`, `✓ efficient_ad …` 가 모두 ✓면 전체 기능이 켜진 것입니다
 > (✗는 옆에 사유가 표시됨 → 그 모델만 mock·룰베이스로 폴백). `.env`에 `/abs/path/to/...` 예시 경로가 그대로
 > 남아 있으면 런처가 자동 무시하고 표준 위치를 찾으며, `backend/models`에 `.pt`가 하나뿐이면 EfficientAD를
 > 자동 선택합니다. 아래는 `run_all.sh` 없이 직접 켜는 방법입니다.
 
 - **공통 설치**: `.venv-gpu`(Python 3.12) + `torch`(CUDA 인덱스 URL) + `uv pip install -r requirements-gpu.txt`.
   자세히 → [SAM2 실제 사용 (GPU PC)](#sam2-실제-사용-gpu-pc--검증된-설치-절차).
-- **SAM2 분할 백본** — 체크포인트만 받으면 SAM2Refiner(딥러닝)의 분할 백본이 켜집니다(SAMRefiner 미설치 시 내부 룰베이스 정밀화로 폴백):
+- **SAM2 분할 백본** — 체크포인트만 받으면 SAM2Refiner의 분할 백본이 켜집니다(SAMRefiner 미설치 시 내부 룰베이스 정밀화로 폴백):
   ```bash
   cd backend
   export SAM2_CHECKPOINT=$(pwd)/checkpoints/sam2.1_hiera_large.pt
   export SAM2_MODEL_CFG=configs/sam2.1/sam2.1_hiera_l.yaml
   ./run_sam2.sh        # .venv-gpu 활성화 + env + uvicorn(8000)
   ```
-- **SAM2Refiner (딥러닝)** — SAMRefiner 설치 후, `run_sam2.sh` 전에 env 추가 export(미설치 시 룰베이스로 폴백):
+- **SAM2Refiner** — SAMRefiner 설치 후, `run_sam2.sh` 전에 env 추가 export(미설치 시 룰베이스로 폴백):
   ```bash
   export SAMREFINER_SAM_CHECKPOINT=$(pwd)/samrefiner/sam_vit_h_4b8939.pth
   export SAMREFINER_MODEL_TYPE=vit_h            # 메모리 부족 시 vit_l/vit_b
@@ -489,14 +489,14 @@ cd backend     # .venv 또는 .venv-gpu 활성화 상태에서
 | 스크립트 | 용도 | 실행 |
 |---|---|---|
 | `train_efficientad` | 품목 정상 학습 → `model.pt`(enrollment) | `python -m scripts.train_efficientad --normal-dir <폴더> --out <model.pt>` |
-| `bench_segment` | 분할 속도·GPU 메모리 측정 | `python -m scripts.bench_segment <이미지> --model sam2_refiner_dl --runs 3` |
+| `bench_segment` | 분할 속도·GPU 메모리 측정 | `python -m scripts.bench_segment <이미지> --model sam2_refiner --runs 3` |
 | `compare_refiners` | 룰 vs 딥러닝 정밀화 IoU 비교 | `python -m scripts.compare_refiners <이미지>` |
 
 ### 가용성·동작 확인
 
 ```bash
 curl -s http://localhost:8000/api/health
-curl -s http://localhost:8000/api/segment/models | python3 -m json.tool   # sam2_refiner_dl · mock
+curl -s http://localhost:8000/api/segment/models | python3 -m json.tool   # sam2_refiner · mock
 curl -s http://localhost:8000/api/detect/models  | python3 -m json.tool   # efficient_ad
 curl -s http://localhost:8000/api/settings       | python3 -m json.tool   # 재로딩 설정 현재값
 ```
@@ -521,7 +521,7 @@ curl -s http://localhost:8000/api/settings       | python3 -m json.tool   # 재�
    EfficientAD 추론은 `torch`(+학습된 `.pt`)만 필요(anomalib 불필요), SAM2는 `torch`+`sam2` 필요(설치는 위 GPU 설치 절 참고).
 4. **`구현 예정입니다.`** (dinomaly2 등) — 아직 미구현(정상). mock으로 폴백된다.
 
-> `sam2_refiner_dl`은 SAM2만 되면 ✓(사용 가능)지만, **실제 딥러닝 정밀화**는 SAM v1 체크포인트
+> `sam2_refiner`은 SAM2만 되면 ✓(사용 가능)지만, **실제 딥러닝 정밀화**는 SAM v1 체크포인트
 > (`SAMREFINER_SAM_CHECKPOINT`) + SAMRefiner 설치가 있을 때만이고, 없으면 룰베이스로 동작한다(미설치 아님).
 
 ### "히트맵은 빨간데 결함 0건"일 때

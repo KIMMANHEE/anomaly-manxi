@@ -25,7 +25,7 @@ def segment_models() -> list[SegmentModelInfo]:
 @router.post("/segment", response_model=SegmentResponse)
 async def segment(
     image: UploadFile = File(...),
-    model: str = Form("sam2_refiner_dl"),
+    model: str = Form("sam2_refiner"),
     max_regions: int = Form(10),
     params: str = Form("{}"),  # 라이브 파라미터 오버라이드(JSON)
 ) -> SegmentResponse:

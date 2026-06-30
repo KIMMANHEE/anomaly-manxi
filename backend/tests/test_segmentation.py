@@ -60,11 +60,11 @@ def test_parse_resegment():
 
 
 def test_parse_set_model():
-    # SAM2/리파이너 계열 표현은 모두 유일 실엔진 sam2_refiner_dl로 매핑된다.
+    # SAM2/리파이너 계열 표현은 모두 유일 실엔진 sam2_refiner로 매핑된다.
     op = parse_segment_command("SAM2Refiner로 분할해줘")
     assert op is not None
     assert op.op == "set_model"
-    assert op.model == "sam2_refiner_dl"
+    assert op.model == "sam2_refiner"
 
     op2 = parse_segment_command("mock 모델 사용")
     assert op2 is not None and op2.op == "set_model" and op2.model == "mock"
@@ -74,20 +74,20 @@ def test_parse_set_model_dl():
     op = parse_segment_command("SAM2Refiner 딥러닝으로 분할해줘")
     assert op is not None
     assert op.op == "set_model"
-    assert op.model == "sam2_refiner_dl"
+    assert op.model == "sam2_refiner"
     # '리파이너'·'sam2'만 있어도 유일 실엔진 딥러닝 리파이너로 흡수
     op2 = parse_segment_command("리파이너로 분할")
-    assert op2 is not None and op2.model == "sam2_refiner_dl"
+    assert op2 is not None and op2.model == "sam2_refiner"
     op3 = parse_segment_command("sam2로 분할")
-    assert op3 is not None and op3.model == "sam2_refiner_dl"
+    assert op3 is not None and op3.model == "sam2_refiner"
 
 
 def test_dl_model_registered():
     ids = known_model_ids()
-    assert "sam2_refiner_dl" in ids
-    m = get_model("sam2_refiner_dl")
+    assert "sam2_refiner" in ids
+    m = get_model("sam2_refiner")
     assert m.status == "implemented"
-    assert m.label == "SAM2Refiner (딥러닝)"
+    assert m.label == "SAM2Refiner"
 
 
 def test_samrefiner_unavailable_in_dev():
@@ -97,9 +97,9 @@ def test_samrefiner_unavailable_in_dev():
 
 def test_dl_model_falls_back_to_mock_in_dev():
     # dev에선 SAM2 미설치 → is_available()=False → run_segmentation이 mock fallback
-    assert get_model("sam2_refiner_dl").is_available() is False
+    assert get_model("sam2_refiner").is_available() is False
     img = Image.new("RGB", (200, 150), "white")
-    res = run_segmentation(img, "sam2_refiner_dl", max_regions=3)
+    res = run_segmentation(img, "sam2_refiner", max_regions=3)
     assert res.fallback is True
     assert res.model == "mock"
     assert len(res.segments) == 3
@@ -107,16 +107,16 @@ def test_dl_model_falls_back_to_mock_in_dev():
 
 def test_dl_refinement_note_reports_fallback_in_dev():
     # dev엔 SAMRefiner 미설치 → 정밀화 레인 설명에 '폴백'이 드러나야 한다(로그 없이 확인 가능).
-    note = get_model("sam2_refiner_dl").refinement_note()
+    note = get_model("sam2_refiner").refinement_note()
     assert note is not None
     assert "폴백" in note
 
 
 def test_dl_refinement_note_prefers_last_run_outcome():
     # segment() 실행 후엔 '실제로' 적용된 레인을 반영해야 한다(런타임 폴백까지 표면화).
-    from app.services.segmentation.sam2refiner_dl_model import SAM2RefinerDLSegmentation
+    from app.services.segmentation.sam2refiner_model import SAM2RefinerSegmentation
 
-    m = SAM2RefinerDLSegmentation()
+    m = SAM2RefinerSegmentation()
     m._last_refinement = "SAMRefiner 런타임 오류 → 룰베이스 정밀화로 폴백(서버 로그 참조)"
     assert "런타임 오류" in m.refinement_note()
     # 실행 전(상태 없음)이면 설정 기준 예측(dev=미설치)으로 폴백
@@ -127,7 +127,7 @@ def test_dl_refinement_note_prefers_last_run_outcome():
 def test_compare_lanes_formats_iou_report():
     import numpy as np
 
-    from app.services.segmentation.sam2refiner_dl_model import _compare_lanes
+    from app.services.segmentation.sam2refiner_model import _compare_lanes
 
     infer = np.zeros((10, 10, 3), dtype=np.uint8)
     init = [np.zeros((10, 10), dtype=bool)]
@@ -143,9 +143,9 @@ def test_compare_lanes_formats_iou_report():
 
 def test_dl_comparison_report_none_before_run():
     # 분할 실행 전/폴백 시엔 비교 리포트가 없어야 한다(오해 소지 방지).
-    from app.services.segmentation.sam2refiner_dl_model import SAM2RefinerDLSegmentation
+    from app.services.segmentation.sam2refiner_model import SAM2RefinerSegmentation
 
-    assert SAM2RefinerDLSegmentation().comparison_report() is None
+    assert SAM2RefinerSegmentation().comparison_report() is None
     # mock 등 분기 없는 모델은 기본 None.
     assert get_model("mock").comparison_report() is None
 

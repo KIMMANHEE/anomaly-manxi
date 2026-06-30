@@ -15,11 +15,11 @@ _COUNT_RE = re.compile(r"(\d+)\s*개")
 _PX_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:px|픽셀)")
 _NAME_RE = re.compile(r"['\"“”‘’](.+?)['\"“”‘’]")
 
-# 모델 키워드 → 모델 id. 현재 실엔진은 sam2_refiner_dl 하나라 모든 리파이너/SAM 계열
+# 모델 키워드 → 모델 id. 현재 실엔진은 sam2_refiner 하나라 모든 리파이너/SAM 계열
 # 표현을 여기로 모은다(과거 sam2/룰베이스/sam3/edge_sam 별칭도 흡수).
 _MODEL_KEYWORDS = [
     (
-        "sam2_refiner_dl",
+        "sam2_refiner",
         (
             "sam2refiner_dl",
             "sam2refiner",
