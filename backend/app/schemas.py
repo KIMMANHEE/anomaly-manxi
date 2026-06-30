@@ -108,7 +108,8 @@ class ModelParameter(BaseModel):
     id: str                       # params dict 키
     label: str                    # 표시 이름
     type: Literal["number", "select", "checkbox", "text"] = "number"
-    scope: Literal["live", "reload"] = "live"  # live=요청마다, reload=설정 저장+재적재
+    # live=요청마다 / reload=설정 저장+재적재 / train=다음 학습(enrollment)에 적용
+    scope: Literal["live", "reload", "train"] = "live"
     group: str = ""               # UI 그룹(예: "SAM2", "정밀화", "EfficientAD")
     default: float | int | str | bool | None = None
     min: float | None = None

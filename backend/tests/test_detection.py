@@ -66,11 +66,8 @@ def test_efficientad_unavailable_reason_branches(monkeypatch, tmp_path):
     monkeypatch.setattr(iu, "find_spec", lambda name: None)
     assert eff.efficientad_unavailable_reason() == "torch 미설치"
 
-    # torch 있음 / anomalib 없음
-    monkeypatch.setattr(iu, "find_spec", lambda name: object() if name == "torch" else None)
-    assert eff.efficientad_unavailable_reason() == "anomalib 미설치"
-
-    # torch+anomalib 있음 / 경로 미설정
+    # raw 재구성: 추론에 anomalib 불필요 → torch만 있으면 다음 단계(경로)로 넘어간다
+    # torch 있음 / 경로 미설정
     monkeypatch.setattr(iu, "find_spec", lambda name: object())
     monkeypatch.setattr(eff.runtime_settings, "get", lambda k, d=None: None)
     assert eff.efficientad_unavailable_reason() == "EFFICIENTAD_MODEL_PATH 미설정"
@@ -150,3 +147,53 @@ def test_detection_accepts_params_without_error():
 
 def test_mock_has_no_parameters():
     assert get_model("mock").parameters() == []
+
+
+def test_efficientad_exposes_scoped_params():
+    # raw 재구성: 검사(live)/학습(train)/재로딩(reload) 3 scope를 모두 노출
+    specs = get_model("efficient_ad").parameters()
+    by_scope: dict[str, set[str]] = {}
+    for p in specs:
+        by_scope.setdefault(p.scope, set()).add(p.id)
+    assert {"threshold", "min_component_size", "map_weight"}.issubset(by_scope.get("live", set()))
+    assert {"EFFICIENTAD_MODEL_SIZE", "EFFICIENTAD_IMAGE_SIZE", "EFFICIENTAD_ITERATIONS"}.issubset(
+        by_scope.get("train", set())
+    )
+    assert {"EFFICIENTAD_MODEL_PATH", "EFFICIENTAD_DEVICE"}.issubset(by_scope.get("reload", set()))
+    for p in specs:
+        assert p.description and p.effect
+
+
+def test_efficientad_package_imports_without_torch():
+    # 패키지 __init__·io는 torch를 최상단 import하지 않아 dev에서 안전해야 한다
+    import app.services.detection.efficientad as pkg  # noqa: F401
+    from app.services.detection.efficientad import io
+
+    assert io.FORMAT.startswith("anomaly-manxi/efficientad-raw")
+
+
+def test_shared_helpers_promoted_to_common():
+    # DLVP-CLIP/EfficientAD 공유 헬퍼가 common으로 승격돼 import·동작한다.
+    import importlib.util as iu
+
+    import pytest
+
+    from app.services.detection.common import (
+        connected_components,
+        measure_components,
+        normalize_for_display,
+    )
+
+    # normalize_for_display는 numpy만 의존 → 항상 검증
+    assert normalize_for_display(np.zeros((4, 4))).max() == 0.0
+
+    # 연결요소 라벨링은 cv2/scipy 중 하나 필요(dev엔 없을 수 있음) → 없으면 skip
+    if iu.find_spec("cv2") is None and iu.find_spec("scipy") is None:
+        pytest.skip("cv2/scipy 미설치(dev) → 연결요소 경로 생략")
+    mask = np.zeros((16, 16), dtype=bool)
+    mask[2:6, 2:6] = True
+    disp = normalize_for_display(np.ones((16, 16)))
+    defects, found, kept = measure_components(mask, disp, 1)
+    assert found == 1 and kept == 1 and len(defects) == 1
+    _, n = connected_components(mask)
+    assert n == 1

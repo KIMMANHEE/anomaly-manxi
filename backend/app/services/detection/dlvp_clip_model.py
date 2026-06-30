@@ -25,10 +25,7 @@ from PIL import Image
 from app.schemas import DetectDiagnostics, DetectResponse, ModelParameter, Roi
 from app.services import runtime_settings
 from app.services.detection.base import DetectionModel
-from app.services.detection.efficientad_model import (
-    EfficientAdDetection,
-    _normalize_for_display,
-)
+from app.services.detection.common import measure_components, normalize_for_display
 from app.services.detection.heatmap import encode_heatmap
 from app.services.mock_detection import _roi_mask
 from app.services.model_params import pget
@@ -283,10 +280,8 @@ class DlvpClipDetection(DetectionModel):
         roi_mask = _roi_mask(roi, w, h)
         report_mask = (amap >= threshold) & roi_mask
 
-        disp = _normalize_for_display(amap)
-        defects, n_found, n_kept = EfficientAdDetection._measure_components(
-            report_mask, disp, min_comp
-        )
+        disp = normalize_for_display(amap)
+        defects, n_found, n_kept = measure_components(report_mask, disp, min_comp)
 
         diagnostics = DetectDiagnostics(
             mask_source="clip-zeroshot",

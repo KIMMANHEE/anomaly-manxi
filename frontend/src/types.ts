@@ -86,7 +86,7 @@ export interface ModelParameter {
   id: string;
   label: string;
   type: "number" | "select" | "checkbox" | "text";
-  scope: "live" | "reload";
+  scope: "live" | "reload" | "train";
   group: string;
   default: number | string | boolean | null;
   min?: number | null;

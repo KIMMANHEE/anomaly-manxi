@@ -30,6 +30,22 @@ RELOAD_KEYS: tuple[str, ...] = (
     "DLVP_CLIP_MODEL",
 )
 
+# 학습(enrollment) 파라미터 키. UI에서 설정하면 저장되고 **다음 학습 스크립트가 읽는다**.
+# 추론에 즉시 영향을 주지 않으므로 변경 시 모델 캐시를 플러시하지 않는다(reload와 구분).
+TRAIN_KEYS: tuple[str, ...] = (
+    "EFFICIENTAD_MODEL_SIZE",
+    "EFFICIENTAD_IMAGE_SIZE",
+    "EFFICIENTAD_ITERATIONS",
+    "EFFICIENTAD_LR",
+    "EFFICIENTAD_QUANTILE_A",
+    "EFFICIENTAD_QUANTILE_B",
+    "EFFICIENTAD_PADDING",
+    "EFFICIENTAD_PAD_MAPS",
+)
+
+# 파일에 영속되는 전체 키(재로딩 + 학습).
+_PERSIST_KEYS: tuple[str, ...] = RELOAD_KEYS + TRAIN_KEYS
+
 _DEFAULT_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "runtime_settings.json")
 
 
@@ -41,8 +57,8 @@ def _load() -> dict[str, str]:
     try:
         with open(_settings_path(), encoding="utf-8") as fh:
             data = json.load(fh)
-        # RELOAD_KEYS·문자열만 수용(파일 손상/외부 편집 방어)
-        return {k: str(v) for k, v in data.items() if k in RELOAD_KEYS and v is not None}
+        # 영속 키(재로딩+학습)·문자열만 수용(파일 손상/외부 편집 방어)
+        return {k: str(v) for k, v in data.items() if k in _PERSIST_KEYS and v is not None}
     except FileNotFoundError:
         return {}
     except (ValueError, OSError) as exc:
@@ -70,22 +86,26 @@ def get(key: str, default: str | None = None) -> str | None:
 
 
 def current() -> dict[str, str | None]:
-    """모든 재로딩 키의 effective 값(GET /api/settings용)."""
-    return {key: get(key) for key in RELOAD_KEYS}
+    """모든 영속 키(재로딩+학습)의 effective 값(GET /api/settings용)."""
+    return {key: get(key) for key in _PERSIST_KEYS}
 
 
 def set_overrides(values: dict[str, object]) -> dict[str, str | None]:
-    """RELOAD_KEYS만 갱신 → 파일 저장 → 영향 캐시 플러시. effective 값을 반환."""
+    """재로딩/학습 키를 갱신 → 파일 저장. **재로딩 키가 바뀐 경우에만** 캐시 플러시."""
+    reload_changed = False
     for key, raw in values.items():
-        if key not in RELOAD_KEYS:
+        if key not in _PERSIST_KEYS:
             continue
         text = "" if raw is None else str(raw)
         if text == "":
             _OVERRIDES.pop(key, None)  # 해제 → env 기본으로 복귀
         else:
             _OVERRIDES[key] = text
+        if key in RELOAD_KEYS:
+            reload_changed = True
     _save()
-    flush_caches()
+    if reload_changed:  # 학습 키만 바뀌면 추론 모델 재적재 불필요
+        flush_caches()
     return current()
 
 
