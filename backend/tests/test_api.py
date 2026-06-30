@@ -92,20 +92,23 @@ def test_segment_models_list():
     assert r.status_code == 200
     models = r.json()
     ids = {m["id"] for m in models}
-    assert {"sam2", "sam2_refiner", "sam3", "edge_sam", "mock"}.issubset(ids)
-    sam2 = next(m for m in models if m["id"] == "sam2")
+    # 현재 등록 모델은 메인 실엔진 + mock 둘뿐(단독 SAM2·룰 Refiner·SAM3·EdgeSAM 제거)
+    assert ids == {"sam2_refiner_dl", "mock"}
+    dl = next(m for m in models if m["id"] == "sam2_refiner_dl")
     # 이 환경엔 torch/sam2 미설치 → 사용 불가
-    assert sam2["available"] is False
-    assert sam2["status"] == "implemented"
+    assert dl["available"] is False
+    assert dl["status"] == "implemented"
     assert next(m for m in models if m["id"] == "mock")["available"] is True
 
 
 def test_segment_returns_regions_with_max_and_fallback():
     files = {"image": ("test.png", _png_bytes(400, 300), "image/png")}
-    r = client.post("/api/segment", files=files, data={"model": "sam2", "max_regions": 5})
+    r = client.post(
+        "/api/segment", files=files, data={"model": "sam2_refiner_dl", "max_regions": 5}
+    )
     assert r.status_code == 200
     body = r.json()
-    # sam2 미설치 → mock fallback
+    # SAM2 백본 미설치 → mock fallback
     assert body["fallback"] is True
     assert body["model"] == "mock"
     segs = body["segments"]
@@ -135,7 +138,7 @@ def test_chat_resegment_and_set_model():
     r2 = client.post("/api/chat", json={"message": "SAM2로 분할해줘", "stage": "await_region"})
     op2 = r2.json()["segment_op"]
     assert op2["op"] == "set_model"
-    assert op2["model"] == "sam2"
+    assert op2["model"] == "sam2_refiner_dl"
 
 
 def test_detect_returns_heatmap_and_defects():
@@ -171,8 +174,9 @@ def test_detect_models_list():
 
 def test_models_expose_parameter_schema():
     seg = client.get("/api/segment/models").json()
-    sam2 = next(m for m in seg if m["id"] == "sam2")
-    assert any(p["id"] == "pred_iou_thresh" for p in sam2["parameters"])
+    dl = next(m for m in seg if m["id"] == "sam2_refiner_dl")
+    # SAM2 백본 파라미터(공용)가 딥러닝 리파이너 스키마에 그대로 노출된다.
+    assert any(p["id"] == "pred_iou_thresh" for p in dl["parameters"])
     det = client.get("/api/detect/models").json()
     eff = next(m for m in det if m["id"] == "efficient_ad")
     ids = {p["id"] for p in eff["parameters"]}

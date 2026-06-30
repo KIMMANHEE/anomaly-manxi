@@ -60,13 +60,14 @@ def test_parse_resegment():
 
 
 def test_parse_set_model():
+    # SAM2/리파이너 계열 표현은 모두 유일 실엔진 sam2_refiner_dl로 매핑된다.
     op = parse_segment_command("SAM2Refiner로 분할해줘")
     assert op is not None
     assert op.op == "set_model"
-    assert op.model == "sam2_refiner"
+    assert op.model == "sam2_refiner_dl"
 
-    op2 = parse_segment_command("EdgeSAM 모델 사용")
-    assert op2 is not None and op2.op == "set_model" and op2.model == "edge_sam"
+    op2 = parse_segment_command("mock 모델 사용")
+    assert op2 is not None and op2.op == "set_model" and op2.model == "mock"
 
 
 def test_parse_set_model_dl():
@@ -74,9 +75,11 @@ def test_parse_set_model_dl():
     assert op is not None
     assert op.op == "set_model"
     assert op.model == "sam2_refiner_dl"
-    # '리파이너'만 있으면 룰베이스(sam2_refiner)
+    # '리파이너'·'sam2'만 있어도 유일 실엔진 딥러닝 리파이너로 흡수
     op2 = parse_segment_command("리파이너로 분할")
-    assert op2 is not None and op2.model == "sam2_refiner"
+    assert op2 is not None and op2.model == "sam2_refiner_dl"
+    op3 = parse_segment_command("sam2로 분할")
+    assert op3 is not None and op3.model == "sam2_refiner_dl"
 
 
 def test_dl_model_registered():
@@ -143,12 +146,14 @@ def test_dl_comparison_report_none_before_run():
     from app.services.segmentation.sam2refiner_dl_model import SAM2RefinerDLSegmentation
 
     assert SAM2RefinerDLSegmentation().comparison_report() is None
-    assert get_model("sam2_refiner").comparison_report() is None
+    # mock 등 분기 없는 모델은 기본 None.
+    assert get_model("mock").comparison_report() is None
 
 
 def test_non_dl_models_have_no_refinement_note():
-    # 정밀화 레인 분기가 없는 모델은 기본 None.
-    assert get_model("sam2_refiner").refinement_note() is None
+    # 정밀화 레인 분기가 없는 모델(mock)은 기본 None.
+    assert get_model("mock").refinement_note() is None
+    # 제거된 모델 id는 mock으로 폴백 → 역시 None.
     assert get_model("sam2").refinement_note() is None
 
 

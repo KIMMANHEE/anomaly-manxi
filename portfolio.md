@@ -25,13 +25,13 @@
 | 기능 | 설명 |
 |---|---|
 | **대화형 ROI 워크플로우** | 이미지를 올리면 자동 분할 → 영역에 이름/ROI여부 부여 → 확정 → 검사. 채팅 명령으로도 조작 |
-| **멀티모델 분할(교체형)** | SAM2(Segment-Everything), SAM2Refiner(룰베이스 경계 정밀화), SAM2Refiner(딥러닝, SAMRefiner 연동) |
+| **교체형 분할 레지스트리** | SAM2Refiner(딥러닝) 단일 실엔진 — SAM2 백본 분할(Segment-Everything) → SAMRefiner(ICLR'25) 딥러닝 정밀화, 미설치 시 내부 룰베이스 정밀화로 폴백 |
 | **결함 검출(EfficientAD)** | raw torch EfficientAD(anomalib 비의존)로 이상맵 → ROI 교집합 → 연결요소별 결함 + 측정값 + 히트맵 |
 | **결함 측정** | width·height·length·area·diameter·perimeter·pixel_positions (OpenCV/numpy) |
 | **모델 파라미터 컨트롤** | ⚙ 패널에서 라이브 파라미터(요청마다 즉시) + 재로딩 설정(체크포인트·디바이스, 서버 저장·재적재) 튜닝 |
 | **검출 진단** | "히트맵은 빨간데 결함 0건"의 원인(정상 판정 / ROI 밖 / 최소크기)을 수치로 표면화 |
 | **Graceful degradation** | torch/체크포인트/학습본 미설치 시 자동 **mock 폴백** + 사유 표시 → GPU 없이도 전 워크플로우 검증 |
-| **채팅 명령** | "영역 6개로", "SAM2로 분할", "1번을 tab으로", "3번은 background야" 등 규칙 기반 파싱 |
+| **채팅 명령** | "영역 6개로", "딥러닝 리파이너로 분할", "1번을 tab으로", "3번은 background야" 등 규칙 기반 파싱 |
 
 ---
 
@@ -92,7 +92,7 @@
 │         │                                                                                   │
 │  services/                                                                                  │
 │   ├ segmentation/  base(ABC) · registry · __init__(run_segmentation, mock 폴백)             │
-│   │     └ sam2 · sam2_refiner(룰) · sam2_refiner_dl(딥러닝) · mock · planned(sam3/edge_sam) │
+│   │     └ sam2_refiner_dl(딥러닝: SAM2 백본→SAMRefiner 정밀화, 룰 폴백) · mock              │
 │   ├ detection/     base(ABC) · registry · __init__(run_detection, mock 폴백) · heatmap      │
 │   │     └ efficient_ad · mock · planned(dinomaly2/dlvp_clip)                                │
 │   ├ measurements · runtime_settings · model_params · mock_detection · roi_refine            │
@@ -117,9 +117,9 @@ anomaly-manxi/
    │  ├ main.py · schemas.py
    │  ├ api/        chat · roi · segment · detect · settings
    │  └ services/
-   │     ├ segmentation/  base · registry · __init__ · sam2_model
-   │     │                sam2refiner_model · sam2refiner_dl_model · samrefiner
-   │     │                mock_model · planned_models · commands
+   │     ├ segmentation/  base · registry · __init__ · sam2_model(백본)
+   │     │                sam2refiner_dl_model · samrefiner
+   │     │                mock_model · commands
    │     ├ detection/     base · registry · __init__ · efficientad_model
    │     │                mock_model · planned_models · heatmap
    │     ├ measurements.py · runtime_settings.py · model_params.py
@@ -176,10 +176,8 @@ anomaly-manxi/
 
 | id | 상태 | 특징 | 가용 조건 |
 |---|---|---|---|
-| `sam2` | 구현 | Meta SAM2, class-agnostic 자동 분할 | torch+sam2+체크포인트 |
-| `sam2_refiner` | 구현 | SAM2 + 룰베이스 경계 정밀화(가이디드 필터·모폴로지) | SAM2와 동일(추가 모델 없음) |
-| `sam2_refiner_dl` | 구현 | SAM2 + SAMRefiner(ICLR'25) 딥러닝 정밀화 + 룰 대비 IoU 비교 | +SAM v1 체크포인트(없으면 룰 폴백) |
-| `sam3` / `edge_sam` | 예정 | 텍스트 개념 분할 / 경량 엣지 | — |
+| `sam2_refiner_dl` | 구현(기본) | SAM2 백본 분할(Meta SAM2, class-agnostic) → SAMRefiner(ICLR'25) 딥러닝 정밀화 + 룰 폴백 대비 IoU 비교. 미설치 시 내부 룰베이스 정밀화(가이디드 필터·모폴로지)로 폴백 | torch+sam2+체크포인트(딥러닝 정밀화는 +SAM v1 체크포인트) |
+| `mock` | 구현 | GPU 없이 워크플로우 확인용 합성 분할 | 항상 |
 
 **검출 (이상 탐지)**
 
@@ -227,7 +225,7 @@ anomaly-manxi/
 ## 8. 개발 단계 / 로드맵
 
 - **Phase 1 (완료)** — 4-패널 UI·드래그드롭·다중 명명 세그먼트 ROI 워크플로우·채팅·mock. GPU 불필요.
-- **Phase 2 (완료)** — ROI 분할 모델 선택: **SAM2 + SAM2Refiner(룰·딥러닝)** 구현·GPU 검증. (SAM3/EdgeSAM 예정)
+- **Phase 2 (완료)** — ROI 분할: **SAM2Refiner(딥러닝) 단일 실엔진**(SAM2 백본 분할 → SAMRefiner 정밀화, 미설치 시 룰 폴백) 구현·GPU 검증.
 - **Phase 3a (완료)** — **EfficientAD** 실엔진(raw torch 재구현·anomalib 비의존)·측정·히트맵·검출 진단. + 모델 파라미터 컨트롤 패널.
 - **Phase 3c (베이스라인 구현)** — **DLVP-CLIP** zero-shot(OpenCLIP, 무학습 콜드스타트). SLFS/MLoP 정밀맵은 후속.
 - **다음** — Dinomaly2(few-shot 다품목, 3b) · **결함 type 분류 모듈**(휴리스틱/VLM, 기획서 §9.4)
