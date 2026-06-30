@@ -35,7 +35,7 @@ anomaly-manxi/
 
 - **Phase 1 (완료)**: UI 전체 + 이미지/폴더 드래그드롭 + 다중 명명 세그먼트 ROI 워크플로우 + 채팅 + **mock 검출**. GPU 불필요.
 - **Phase 2 (완료)**: ROI 세그멘테이션 **모델 선택** — **SAM2 · SAM2Refiner(룰베이스+딥러닝) 구현·GPU 검증 완료**(아래 표). SAM3/EdgeSAM은 예정.
-- **Phase 3 (진행 중)**: 실제 anomaly detection(PyTorch). **EfficientAD(anomalib) 구현·GPU PC 동작 확정** — 품목별 정상 학습 → ms급 추론 → ROI 교집합 측정. 이후 Dinomaly2(few-shot)·결함 type 분류 예정. 아래 [결함 검출](#결함-검출--efficientad-phase-3a) 참고.
+- **Phase 3 (진행 중)**: 실제 anomaly detection(PyTorch). **EfficientAD(raw torch 재구현, anomalib 비의존) 구현** — 품목별 정상 학습 → ms급 추론 → ROI 교집합 측정. 이후 Dinomaly2(few-shot)·결함 type 분류 예정. 아래 [결함 검출](#결함-검출--efficientad-phase-3a) 참고.
 - **모델 파라미터 컨트롤 패널**: ROI 뷰어 **⚙ 파라미터**에서 각 모델(SAM2/Refiner/EfficientAD)의 튜닝 파라미터를 UI에서 확인·조정(라이브)하고 체크포인트·디바이스를 교체(재로딩)한다. 아래 [모델 파라미터 컨트롤](#모델-파라미터-컨트롤-패널) 참고.
 - **Phase 4 (선택)**: Electron 데스크톱 패키징.
 
@@ -302,7 +302,7 @@ ROI를 확정하고 **"확정 & 검사"** 를 누르면 선택된 검출 엔진�
 
 | 모델 | 상태 | 특징 |
 |---|---|---|
-| **EfficientAD** | 구현(기본) | anomalib student-teacher + AE. 품목당 모델 1개(OCOM), ms급 추론·픽셀 이상맵 |
+| **EfficientAD** | 구현(기본) | raw torch student-teacher + AE(anomalib 비의존). 품목당 모델 1개(OCOM), ms급 추론·픽셀 이상맵 |
 | **DLVP-CLIP** | 구현(베이스라인) | OpenCLIP(ViT-L-14-336) zero-shot(무학습). 정상/이상 텍스트 프롬프트(품목명) 유사도 + 윈도우 이상맵(+선택 HFD). 미등록 신규 품목 콜드스타트 |
 | **mock** | 구현 | GPU 없이 워크플로우/측정 검증 |
 | Dinomaly2 | 예정 | few-shot 다품목 |
@@ -325,10 +325,11 @@ export DLVP_CLIP_DEVICE=cuda              # 선택(기본 자동) · UI ⚙ 재�
 > **DLVP-CLIP** 선택 → ⚙ 파라미터의 **품목명**을 대상에 맞게 적은 뒤 "확정 & 검사" → 진단 줄의
 > `판정원천: clip-zeroshot`로 실동작을 확인한다. 국소 정밀도는 coarse(측정 노이지)가 정상 특성이다.
 
-- **ROI = 측정·보고 범위**: 전체(정렬) 이미지에 검출 → 이상맵 → **모델 캘리브레이션 `pred_mask` 우선**(없으면
-  `EFFICIENTAD_THRESHOLD`로 임계) → ROI 마스크와 교집합한 결함만 연결요소별 측정.
-- **학습(enrollment)**: 품목 정상 이미지 폴더로 `python -m scripts.train_efficientad ...` → `model.pt` export
-  (anomalib v2.x: batch=1·Normalize 금지·ImageNette 필요. 상세 `docs/기획서.md` §9.6).
+- **ROI = 측정·보고 범위**: 전체(정렬) 이미지에 검출 → 이상맵(분위수 캘리브레이션·local↔global 결합) →
+  `EFFICIENTAD_THRESHOLD`(표시 정규화 0~1) 임계 → ROI 마스크와 교집합한 결함만 연결요소별 측정.
+- **학습(enrollment)**: raw torch 루프. 품목 정상 이미지로 `python -m scripts.train_efficientad ...` → 우리 단일 `.pt`.
+  teacher 가중치는 `--teacher-dir`(권장) 또는 anomalib 자동 다운로드. batch=1·Normalize 금지·ImageNette 필요.
+  상세 `docs/EfficientAD.md` §5·§11, 설계 의도 `docs/기획서.md` §9.6.
 - **실행(GPU PC)**: 산출물 경로만 지정하면 된다. 가용성은 `GET /api/detect/models`의 `efficient_ad`가 `available:true`.
 
 ```bash
@@ -400,7 +401,7 @@ ROI 뷰어 툴바의 **⚙ 파라미터** 버튼을 누르면 선택된 분할/�
 | SAM2 자동 분할 | torch+sam2+체크포인트 | **Path B** | `/api/segment/models` → `sam2` `available:true` |
 | SAM2Refiner (룰베이스) | SAM2와 동일(추가 설치 없음) | **Path B** | `sam2_refiner` `available:true` |
 | SAM2Refiner (딥러닝) | +segment_anything+sam_refiner+SAM v1 ckpt | **Path B** + SAMRefiner 설치 | `sam2_refiner_dl` `available:true` |
-| EfficientAD 결함 검출 | torch+anomalib+학습된 `model.pt` | **Path B** + 품목 학습 | `/api/detect/models` → `efficient_ad` `available:true` |
+| EfficientAD 결함 검출 | torch + 학습된 `.pt`(추론은 anomalib 불필요) | **Path B** + 품목 학습 | `/api/detect/models` → `efficient_ad` `available:true` |
 | 모델 파라미터 패널(라이브/재로딩) | 항상(백엔드+프런트만) | 추가 실행 없음 | ROI 뷰어 **⚙ 파라미터** |
 | 단일 서버 배포(dev 서버 없이) | 프런트 빌드 | **Path C** | `http://localhost:8000` 단독 |
 
@@ -521,8 +522,8 @@ curl -s http://localhost:8000/api/settings       | python3 -m json.tool   # 재�
    cat runtime_settings.json      # 어떤 경로가 우선되는지 확인(/abs/path/to 등)
    rm -f runtime_settings.json    # 삭제하면 .env 값이 쓰임 (또는 UI에서 올바른 경로로 다시 적용)
    ```
-3. **`torch 미설치` / `anomalib 미설치` / `sam2 패키지 미설치`** — 그 `.venv-gpu`에 의존성이 없다.
-   EfficientAD는 `torch`+`anomalib`, SAM2는 `torch`+`sam2` 필요(설치는 위 GPU 설치 절 참고).
+3. **`torch 미설치` / `sam2 패키지 미설치`** — 그 `.venv-gpu`에 의존성이 없다.
+   EfficientAD 추론은 `torch`(+학습된 `.pt`)만 필요(anomalib 불필요), SAM2는 `torch`+`sam2` 필요(설치는 위 GPU 설치 절 참고).
 4. **`구현 예정입니다.`** (sam3 / edge_sam / dinomaly2 / dlvp_clip) — 아직 미구현(정상). mock으로 폴백된다.
 
 > `sam2_refiner_dl`은 SAM2만 되면 ✓(사용 가능)지만, **실제 딥러닝 정밀화**는 SAM v1 체크포인트

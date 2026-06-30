@@ -26,7 +26,7 @@
 |---|---|
 | **대화형 ROI 워크플로우** | 이미지를 올리면 자동 분할 → 영역에 이름/ROI여부 부여 → 확정 → 검사. 채팅 명령으로도 조작 |
 | **멀티모델 분할(교체형)** | SAM2(Segment-Everything), SAM2Refiner(룰베이스 경계 정밀화), SAM2Refiner(딥러닝, SAMRefiner 연동) |
-| **결함 검출(EfficientAD)** | anomalib EfficientAD로 이상맵 → ROI 교집합 → 연결요소별 결함 + 측정값 + 히트맵 |
+| **결함 검출(EfficientAD)** | raw torch EfficientAD(anomalib 비의존)로 이상맵 → ROI 교집합 → 연결요소별 결함 + 측정값 + 히트맵 |
 | **결함 측정** | width·height·length·area·diameter·perimeter·pixel_positions (OpenCV/numpy) |
 | **모델 파라미터 컨트롤** | ⚙ 패널에서 라이브 파라미터(요청마다 즉시) + 재로딩 설정(체크포인트·디바이스, 서버 저장·재적재) 튜닝 |
 | **검출 진단** | "히트맵은 빨간데 결함 0건"의 원인(정상 판정 / ROI 밖 / 최소크기)을 수치로 표면화 |
@@ -41,7 +41,7 @@
 |---|---|
 | **프런트엔드** | React 18.3 · TypeScript 5.5 · Vite 5.3 · **Konva 9.3 / react-konva 18.2**(캔버스 렌더) · **Zustand 4.5**(상태) |
 | **백엔드** | **FastAPI ≥0.111** · Uvicorn · **Pydantic 2.7** · python-multipart |
-| **추론(선택 의존성)** | PyTorch ≥2.5 · **SAM2**(facebookresearch) · **anomalib ≥2.0**(EfficientAD) · SAMRefiner(segment-anything/FastGeodis) |
+| **추론(선택 의존성)** | PyTorch ≥2.5 · **SAM2**(facebookresearch) · **EfficientAD**(raw torch 재구현·anomalib 비의존) · SAMRefiner(segment-anything/FastGeodis) · OpenCLIP(DLVP-CLIP) |
 | **이미지 처리** | numpy · Pillow · OpenCV-contrib(guided filter) · scipy *(선택)* |
 | **테스트/품질** | pytest · httpx(TestClient) · `tsc --noEmit`(strict) |
 
@@ -67,7 +67,7 @@
 | **언어/런타임** | Python 3.11+ (백엔드) · Node.js 18+ (프런트엔드) |
 | **프런트엔드** | React 18 · TypeScript 5 · Vite 5 · Konva(react-konva) · Zustand |
 | **백엔드** | FastAPI · Uvicorn · Pydantic 2 · NumPy · Pillow |
-| **딥러닝(선택 설치)** | PyTorch 2.x(CUDA) · SAM2 · anomalib 2.x · OpenCLIP · OpenCV |
+| **딥러닝(선택 설치)** | PyTorch 2.x(CUDA) · SAM2 · OpenCLIP · OpenCV · (anomalib: EfficientAD teacher 다운로드 편의·선택) |
 | **실행 방식** | 개발: Vite(:5173) ↔ FastAPI(:8000) 프록시 / 배포: 프런트 빌드 → 백엔드 단일 서버 서빙 |
 | **테스트·품질** | pytest(백엔드 단위·API) · `tsc --noEmit`(프런트 타입체크) |
 | **형상관리** | Git · GitHub (브랜치/PR 기반) |
@@ -185,7 +185,7 @@ anomaly-manxi/
 
 | id | 상태 | 특징 | 가용 조건 |
 |---|---|---|---|
-| `efficient_ad` | 구현(기본) | anomalib EfficientAD(OCOM), ms급·픽셀 이상맵 | torch+anomalib+학습 model.pt |
+| `efficient_ad` | 구현(기본) | raw torch EfficientAD(OCOM·anomalib 비의존), ms급·픽셀 이상맵 | torch + 학습된 `.pt` |
 | `mock` | 구현 | ROI 내 합성 블롭(결정적) | 항상 |
 | `dlvp_clip` | 구현(베이스라인) | OpenCLIP zero-shot(무학습) — 정상/이상 텍스트 프롬프트(품목명) + 윈도우 이상맵(+선택 HFD) | torch+open_clip(첫 실행 시 가중치 다운로드) |
 | `dinomaly2` | 예정 | DINOv2 few-shot 다품목 | — |
@@ -216,7 +216,7 @@ anomaly-manxi/
 - **검출 진단(DetectDiagnostics)**: `flagged_px(전체 이상)→report_px(ROI∩)→components(통과)` + `amap_max`·
   `판정원천(pred_mask/threshold)`을 응답·채팅에 노출 → "빨간데 0건"이 **정상 판정 / ROI 밖 / 최소크기** 중
   무엇인지 즉시 구분(히트맵은 이미지별 min-max 정규화라 정상도 빨갛게 보이는 착시를 분리).
-- **미설치 이유 표면화**: 모델이 미가용이면 `unavailable_reason`("anomalib 미설치"·"체크포인트 파일 없음" 등)을
+- **미설치 이유 표면화**: 모델이 미가용이면 `unavailable_reason`("torch 미설치"·"체크포인트 파일 없음" 등)을
   드롭다운/런처(`run_all.sh`)에 표시 → 운영 진단 용이.
 - **운영 견고성**: `.env` 플레이스홀더 자동 무시·`models/`의 단일 `.pt` 자동 선택, 런타임 설정 파일 영속.
 - **테스트**: 백엔드 `pytest` 58 케이스(API·레지스트리·측정·설정·진단), 프런트 `tsc --noEmit` strict 통과.
@@ -228,7 +228,7 @@ anomaly-manxi/
 
 - **Phase 1 (완료)** — 4-패널 UI·드래그드롭·다중 명명 세그먼트 ROI 워크플로우·채팅·mock. GPU 불필요.
 - **Phase 2 (완료)** — ROI 분할 모델 선택: **SAM2 + SAM2Refiner(룰·딥러닝)** 구현·GPU 검증. (SAM3/EdgeSAM 예정)
-- **Phase 3a (완료)** — **EfficientAD** 실엔진(anomalib v2)·측정·히트맵·검출 진단. + 모델 파라미터 컨트롤 패널.
+- **Phase 3a (완료)** — **EfficientAD** 실엔진(raw torch 재구현·anomalib 비의존)·측정·히트맵·검출 진단. + 모델 파라미터 컨트롤 패널.
 - **Phase 3c (베이스라인 구현)** — **DLVP-CLIP** zero-shot(OpenCLIP, 무학습 콜드스타트). SLFS/MLoP 정밀맵은 후속.
 - **다음** — Dinomaly2(few-shot 다품목, 3b) · **결함 type 분류 모듈**(휴리스틱/VLM, 기획서 §9.4)
   · 히트맵에 ROI/판정 마스크 오버레이.
