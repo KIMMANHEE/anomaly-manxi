@@ -361,6 +361,13 @@ SAM2 파라미터를 **동결**하고 그 위에 학습 모듈을 얹어, (click
    - GT 마스크 = 정제 목표가 되는 **정확한 객체/ROI 경계**(흰=객체 255, 검=배경 0). 1채널 PNG 권장.
    - 예: `datasets/item/images/part001.png` ↔ `datasets/item/masks/part001.png`
    - coarse 프롬프트는 **학습 중 GT를 자동 열화해 합성**하므로 별도 준비 불필요(`train._synth_coarse`).
+   - **GT 마스크 제작** — GT는 자동분할보다 **정밀**해야 한다(거친 마스크를 베끼면 무의미). `annotate_masks.py`로
+     SAM2 인터랙티브(박스/클릭) 마스크를 만들고 필요시 편집기로 보정한다:
+     ```
+     # 박스 모드(단일·안정): python -m scripts.annotate_masks --image a.png --box "x,y,w,h" --out-dir datasets/item/masks
+     # 클릭 모드(폴더·GUI):   python -m scripts.annotate_masks --image-dir datasets/item/images --out-dir datasets/item/masks
+     ```
+     출력: `out-dir/<stem>.png`(0/255) + `out-dir/preview/<stem>.png`(경계 오버레이 확인용).
 2. **소규모 학습(파이프라인 검증)** — 몇 장만으로 loss 수렴 확인:
    ```
    python -m scripts.train_sam2refiner \
