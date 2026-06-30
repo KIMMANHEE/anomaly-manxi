@@ -238,5 +238,30 @@ class SettingsResponse(BaseModel):
     detect_models: list[DetectModelInfo]
 
 
+# --------------------------------------------------------------------------- #
+# /api/train — 학습 콘솔(EfficientAD enrollment를 UI에서 운용)
+# --------------------------------------------------------------------------- #
+class TrainStartRequest(BaseModel):
+    """학습 시작 파라미터. 경로는 서버(데이터셋 베이스) 기준 상대/절대."""
+
+    model_config = ConfigDict(protected_namespaces=())  # model_size 등 model_ 접두 허용
+
+    normal_dir: str                       # 정상 이미지(학습) 폴더
+    out: str                              # 저장할 우리 .pt 경로
+    val_normal_dir: str | None = None     # 정상 이미지(검증·캘리브레이션)
+    imagenet_dir: str = "datasets/imagenette2/train"  # penalty용 ImageNette
+    teacher_dir: str | None = "models/efficientad_pretrained_weights"  # 사전학습 teacher(.pth) 폴더
+    model_size: Literal["small", "medium"] = "small"
+    image_size: int = 256
+    iterations: int = 70000
+    lr: float = 1e-4
+    weight_decay: float = 1e-5
+    quantile_a: float = 0.9
+    quantile_b: float = 0.995
+    padding: bool = False
+    pad_maps: bool = True
+    device: str | None = None             # cuda|cpu|None(자동)
+
+
 # ChatResponse가 뒤에 정의된 SegmentOp를 forward ref로 참조하므로 재구성
 ChatResponse.model_rebuild()
