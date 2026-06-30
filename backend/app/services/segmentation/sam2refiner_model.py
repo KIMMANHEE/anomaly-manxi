@@ -1,4 +1,4 @@
-"""SAM2Refiner (딥러닝) — SAM2 분할 + SAMRefiner(ICLR'25) 딥러닝 경계 정밀화.
+"""SAM2Refiner — SAM2 분할 + SAMRefiner(ICLR'25) 딥러닝 경계 정밀화.
 
 드롭다운에서 선택하는 메인 세그멘테이션 모델(현재 mock 외 유일한 실엔진). 내부적으로
 "SAM2로 거친 마스크 분할 → SAMRefiner로 마스크 경계를 딥러닝 정밀화"를 한 묶음으로
@@ -138,9 +138,9 @@ def _compare_lanes(init, refined, infer_arr) -> str | None:
     return "\n".join(lines)
 
 
-class SAM2RefinerDLSegmentation(SegmentationModel):
-    id = "sam2_refiner_dl"
-    label = "SAM2Refiner (딥러닝)"
+class SAM2RefinerSegmentation(SegmentationModel):
+    id = "sam2_refiner"
+    label = "SAM2Refiner"
     status = "implemented"
     features = (
         "SAM2로 분할한 뒤 SAMRefiner(ICLR'25)로 각 마스크 경계를 딥러닝 정밀화한다. SAM v1/HQ-SAM "
@@ -210,7 +210,7 @@ class SAM2RefinerDLSegmentation(SegmentationModel):
                 refined = [refine_mask_edges(m, infer_arr, radius, eps) for m in init]
                 self._last_refinement = "SAMRefiner 런타임 오류 → 룰베이스 정밀화로 폴백(서버 로그 참조)"
         else:
-            logger.warning("SAMRefiner 미설치 → 룰베이스 정밀화로 폴백(sam2_refiner_dl)")
+            logger.warning("SAMRefiner 미설치 → 룰베이스 정밀화로 폴백(sam2_refiner)")
             refined = [refine_mask_edges(m, infer_arr, radius, eps) for m in init]
             self._last_refinement = "SAMRefiner 미설치 → 룰베이스 정밀화로 폴백"
 

@@ -96,7 +96,7 @@ export async function postSegment(
 ): Promise<SegmentApiResponse> {
   const fd = new FormData();
   fd.append("image", file, file.name);
-  fd.append("model", opts.model ?? "sam2_refiner_dl");
+  fd.append("model", opts.model ?? "sam2_refiner");
   fd.append("max_regions", String(opts.maxRegions ?? 10));
   if (opts.params) fd.append("params", JSON.stringify(opts.params));
   const r = await fetch("/api/segment", { method: "POST", body: fd });

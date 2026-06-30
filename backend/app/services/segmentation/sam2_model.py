@@ -1,7 +1,7 @@
 """SAM2 백본 — 공용 분할 헬퍼(드롭다운 단독 모델 아님).
 
 SAM2(Segment Anything Model 2)로 거친 마스크를 생성하는 **공용 인프라**다. 단독 선택
-모델은 제거됐고, 현재 이 헬퍼들은 오직 `SAM2Refiner(딥러닝)`(`sam2_refiner_dl`)의
+모델은 제거됐고, 현재 이 헬퍼들은 오직 `SAM2Refiner`(`sam2_refiner`)의
 "1단계 분할" 용도로만 쓰인다. 분할 결과(거친 마스크)는 이후 SAMRefiner 딥러닝 정밀화
 (또는 룰베이스 폴백)로 다듬어진다.
 
@@ -143,7 +143,7 @@ def generate_sam2_masks(image: Image.Image, max_regions: int, params: dict | Non
     """SAM2 자동 분할 → 면적 상위 max_regions개 마스크.
 
     다운스케일(SAM2_MAX_SIDE)·OOM 재시도·배경 제외·상위 N 선택을 공통 처리해
-    SAM2Refiner(딥러닝)의 분할 단계가 쓴다(공용 백본).
+    SAM2Refiner의 분할 단계가 쓴다(공용 백본).
 
     반환: (masks, infer_arr, inv_scale, orig_w, orig_h)
       - masks    : SAM2 마스크 dict 리스트(추론 해상도 좌표계).

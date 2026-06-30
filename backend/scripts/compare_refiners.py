@@ -1,9 +1,9 @@
-"""SAM2Refiner(딥러닝) 정밀화 작동 검증 — 딥러닝 정밀화가 실제로 적용되는지 확인.
+"""SAM2Refiner 정밀화 작동 검증 — 딥러닝 정밀화가 실제로 적용되는지 확인.
 
 사용법:
     python -m scripts.compare_refiners <이미지경로> [--max-regions 10]
 
-원리: `sam2_refiner_dl` 모델은 분할 후 SAMRefiner 딥러닝 정밀화를 적용하고, 미설치/오류면
+원리: `sam2_refiner` 모델은 분할 후 SAMRefiner 딥러닝 정밀화를 적용하고, 미설치/오류면
 동일 목적의 룰베이스(OpenCV) 정밀화로 폴백한다. 딥러닝이 실제로 적용되면 모델이 채팅 note에
 "룰베이스 vs 딥러닝" 영역별 IoU 비교(`comparison_report`)를 함께 싣는다. 이 스크립트는
 그 note/refinement 레인을 출력해 폴백 여부를 한눈에 판정한다(육안 구분이 어려운 차이를 수치화).
@@ -29,7 +29,7 @@ def main() -> None:
     print(f"이미지: {img.size[0]}x{img.size[1]}")
     print(f"samrefiner_available(): {samrefiner_available()}")
 
-    dl = run_segmentation(img, "sam2_refiner_dl", args.max_regions)
+    dl = run_segmentation(img, "sam2_refiner", args.max_regions)
     print(f"딥러닝: {dl.model_label} · fallback={dl.fallback} · 영역 {len(dl.segments)}")
 
     if dl.fallback:
@@ -40,7 +40,7 @@ def main() -> None:
         return
 
     # 직전 segment()에서 실제로 적용된 정밀화 레인 + (딥러닝 적용 시) 룰베이스 대비 IoU 비교
-    model = get_model("sam2_refiner_dl")
+    model = get_model("sam2_refiner")
     print(f"\n정밀화 레인: {model.refinement_note()}")
     report = model.comparison_report()
     if report:

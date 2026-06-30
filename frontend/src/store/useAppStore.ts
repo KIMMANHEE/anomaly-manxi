@@ -119,7 +119,7 @@ export const useAppStore = create<AppState>((set) => ({
   segments: [],
   selectedSegmentId: null,
 
-  segModel: "sam2_refiner_dl",
+  segModel: "sam2_refiner",
   maxRegions: 10,
   availableModels: [],
 
