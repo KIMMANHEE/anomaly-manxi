@@ -101,8 +101,10 @@ def _run_box_dir(image_dir: str, box_str: str, out_dir: str, device: str) -> Non
     if not images:
         print(f"✗ 이미지 없음: {image_dir}")
         return
+    import statistics
+
     predictor = _build_predictor(device)
-    done = 0
+    areas: list[tuple[str, int]] = []  # (stem, mask px) — QA용
     for ip in images:
         stem = os.path.splitext(os.path.basename(ip))[0]
         raw = cv2.imread(ip)
@@ -112,10 +114,19 @@ def _run_box_dir(image_dir: str, box_str: str, out_dir: str, device: str) -> Non
         rgb = cv2.cvtColor(raw, cv2.COLOR_BGR2RGB)
         mask = _predict_box(predictor, rgb, box)
         _save_mask(mask, rgb, out_dir, stem)
-        done += 1
-    print(f"✓ {done}/{len(images)}장 마스크 생성 → {out_dir}")
-    print(f"  미리보기 폴더({os.path.join(out_dir, 'preview')})에서 경계를 확인하고,")
-    print("  박스가 안 맞는 이미지는 클릭 모드(--image-dir만)로 개별 보정하거나 편집기로 수정하세요.")
+        areas.append((stem, int(mask.sum())))
+    print(f"✓ {len(areas)}/{len(images)}장 마스크 생성 → {out_dir}")
+
+    # QA: 객체가 박스 밖으로 움직였거나 SAM2가 엉뚱한 조각을 잡으면 마스크가 비거나 매우 작다.
+    # 빈 마스크 또는 중앙값의 30% 미만을 '의심'으로 표시해 개별 재작업 대상을 알려준다.
+    vals = [a for _, a in areas if a > 0]
+    med = statistics.median(vals) if vals else 0
+    suspicious = [s for s, a in areas if a == 0 or (med and a < 0.3 * med)]
+    if suspicious:
+        print(f"  ⚠ 의심 {len(suspicious)}장(빈/과소 마스크 — 객체가 박스를 벗어났을 수 있음):")
+        print("    " + ", ".join(suspicious[:30]) + (" …" if len(suspicious) > 30 else ""))
+        print("    → 박스를 더 키우거나, 이들만 클릭 모드(--image-dir만)/편집기로 보정하세요.")
+    print(f"  미리보기 폴더({os.path.join(out_dir, 'preview')})에서 경계를 확인하세요.")
 
 
 def _run_interactive(image_dir: str, out_dir: str, device: str) -> None:
