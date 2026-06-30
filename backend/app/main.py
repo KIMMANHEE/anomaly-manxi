@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app.api import chat, detect, roi, segment, settings
+from app.api import chat, detect, roi, segment, settings, train
 
 app = FastAPI(title="anomaly-manxi", version="0.1.0")
 
@@ -28,6 +28,7 @@ app.include_router(roi.router, prefix="/api", tags=["roi"])
 app.include_router(segment.router, prefix="/api", tags=["segment"])
 app.include_router(detect.router, prefix="/api", tags=["detect"])
 app.include_router(settings.router, prefix="/api", tags=["settings"])
+app.include_router(train.router, prefix="/api", tags=["train"])
 
 
 @app.get("/api/health")

@@ -154,8 +154,21 @@ def train_efficientad(
     quantile_b: float = 0.995,
     teacher_dir: str | None = None,
     device: str | None = None,
+    on_step=None,
+    on_phase=None,
+    should_pause=None,
+    should_stop=None,
 ) -> str:
-    """raw EfficientAD 학습 → 우리 단일 `.pt` 저장. 산출물 경로를 반환."""
+    """raw EfficientAD 학습 → 우리 단일 `.pt` 저장. 산출물 경로를 반환.
+
+    선택 훅(학습 콘솔/UI 운용용 — CLI는 None이라 영향 없음):
+    - `on_step(step, losses: dict, lr)`  : step별 진행 보고(지표 그래프/표).
+    - `on_phase(name: str)`              : 단계 전환("teacher_stats"|"training"|"calibration"|"saving").
+    - `should_pause() -> bool`           : True면 매 step 대기(일시정지). 협조적.
+    - `should_stop() -> bool`            : True면 학습 루프 중단(현재까지로 캘리브레이션·저장).
+    """
+    import time
+
     import torch
     from torch.utils.data import DataLoader
     from torchvision.datasets import ImageFolder
@@ -189,7 +202,12 @@ def train_efficientad(
         batch_size=1, shuffle=True, num_workers=0,
     )
 
+    def _phase(name: str) -> None:
+        if on_phase:
+            on_phase(name)
+
     # teacher 채널 mean/std(학습 전, 1회)
+    _phase("teacher_stats")
     logger.info("[train] teacher 채널 mean/std 산출 중(train 정상셋)…")
     mean, std = _teacher_channel_mean_std(net, train_loader, device)
     net.mean.copy_(mean)
@@ -208,9 +226,20 @@ def train_efficientad(
     train_it = _infinite(train_loader)
     penalty_it = _infinite(penalty_loader)
 
+    _phase("training")
     logger.info("[train] 학습 시작: %d steps (device=%s, size=%s)", iterations, device, model_size)
     net.train()
+    stopped_at: int | None = None
     for step in range(iterations):
+        if should_stop and should_stop():
+            stopped_at = step
+            logger.info("[train] 중단 요청 — step %d에서 정지(현재까지로 캘리브레이션·저장)", step)
+            break
+        # 협조적 일시정지: stop 요청이 오면 빠져나간다
+        while should_pause and should_pause():
+            if should_stop and should_stop():
+                break
+            time.sleep(0.2)
         batch = next(train_it).to(device)
         penalty = next(penalty_it)[0].to(device)
         loss_st, loss_ae, loss_stae = net(batch, penalty)
@@ -219,6 +248,17 @@ def train_efficientad(
         loss.backward()
         opt.step()
         sched.step()
+        if on_step:
+            on_step(
+                step,
+                {
+                    "loss": float(loss.item()),
+                    "st": float(loss_st.item()),
+                    "ae": float(loss_ae.item()),
+                    "stae": float(loss_stae.item()),
+                },
+                float(sched.get_last_lr()[0]),
+            )
         if step % 200 == 0:
             logger.info(
                 "[train] step %d/%d loss=%.4f (st=%.4f ae=%.4f stae=%.4f)",
@@ -226,6 +266,7 @@ def train_efficientad(
             )
 
     # 분위수 캘리브레이션(검증 정상셋)
+    _phase("calibration")
     logger.info("[train] 분위수 캘리브레이션 중(검증 정상셋, a=%.3f b=%.3f)…", quantile_a, quantile_b)
     net.eval()
     q = _map_norm_quantiles(net, val_loader, device, quantile_a, quantile_b)
@@ -234,7 +275,9 @@ def train_efficientad(
     net.qa_ae.copy_(q["qa_ae"])
     net.qb_ae.copy_(q["qb_ae"])
 
+    _phase("saving")
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     save_efficientad(net, out, img_size)
-    logger.info("[train] 완료 → %s", out)
+    tail = f"(중단: step {stopped_at})" if stopped_at is not None else ""
+    logger.info("[train] 완료 → %s %s", out, tail)
     return out
