@@ -59,10 +59,12 @@ def _predict_box(predictor, rgb, box):
 
     x, y, w, h = box
     predictor.set_image(rgb)
+    # multimask로 3개 후보를 받아 예측 IoU(score)가 가장 높은 마스크 선택(단일 출력보다 품질↑).
     masks, scores, _ = predictor.predict(
-        box=np.array([x, y, x + w, y + h]), multimask_output=False
+        box=np.array([x, y, x + w, y + h]), multimask_output=True
     )
-    return np.asarray(masks[0], dtype=bool)
+    best = int(np.argmax(scores))
+    return np.asarray(masks[best], dtype=bool)
 
 
 def _run_box(image_path: str, box_str: str, out_dir: str, device: str) -> None:
@@ -183,12 +185,13 @@ def _run_interactive(image_dir: str, out_dir: str, device: str) -> None:
         if not state["pts"]:
             state["mask"] = None
             return
-        masks, _scores, _ = predictor.predict(
+        masks, scores, _ = predictor.predict(
             point_coords=np.array(state["pts"]),
             point_labels=np.array(state["labels"]),
-            multimask_output=False,
+            multimask_output=True,
         )
-        state["mask"] = np.asarray(masks[0], dtype=bool)
+        best = int(np.argmax(scores))
+        state["mask"] = np.asarray(masks[best], dtype=bool)
 
     def on_click(event):
         if event.inaxes != ax or event.xdata is None:
