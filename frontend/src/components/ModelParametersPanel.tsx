@@ -194,8 +194,19 @@ function ReloadControl({
   );
 }
 
-/** 재로딩 설정 섹션 — 서버에 저장·재적재(전역). 선택 모델에 reload 항목이 없으면 숨김. */
-function ReloadSettings() {
+/** 서버 영속 설정 섹션(scope별) — reload(적용 시 재적재) / train(다음 학습에 적용).
+ *  선택 모델에 해당 scope 항목이 없으면 숨김. */
+function SettingsSection({
+  scope,
+  title,
+  applyLabel,
+  note,
+}: {
+  scope: "reload" | "train";
+  title: string;
+  applyLabel: string;
+  note?: string;
+}) {
   const availableModels = useAppStore((s) => s.availableModels);
   const availableDetectModels = useAppStore((s) => s.availableDetectModels);
   const segModel = useAppStore((s) => s.segModel);
@@ -225,7 +236,7 @@ function ReloadSettings() {
   const det = availableDetectModels.find((m) => m.id === detectModel);
   const seen = new Set<string>();
   const params = [...(seg?.parameters ?? []), ...(det?.parameters ?? [])].filter(
-    (p) => p.scope === "reload" && !seen.has(p.id) && seen.add(p.id),
+    (p) => p.scope === scope && !seen.has(p.id) && seen.add(p.id),
   );
   if (params.length === 0) return null;
 
@@ -239,7 +250,11 @@ function ReloadSettings() {
       const d: Record<string, string> = {};
       for (const [k, v] of Object.entries(resp.values)) d[k] = v ?? "";
       setDraft(d);
-      setStatus("적용됨 — 다음 분할/검사부터 새 설정으로 재적재됩니다.");
+      setStatus(
+        scope === "train"
+          ? "저장됨 — 다음 학습(enrollment) 실행 때 적용됩니다."
+          : "적용됨 — 다음 분할/검사부터 새 설정으로 재적재됩니다.",
+      );
     } catch (e) {
       setStatus(`적용 실패: ${(e as Error).message}`);
     } finally {
@@ -251,10 +266,10 @@ function ReloadSettings() {
     <div className="param-section">
       <div className="param-section-head">
         <span className="param-section-title">
-          재로딩 설정 <span className="param-warn">(적용 시 모델 재적재 · 전역)</span>
+          {title} {note && <span className="param-warn">{note}</span>}
         </span>
         <button className="tool" disabled={applying || !loaded} onClick={apply}>
-          적용(재적재)
+          {applyLabel}
         </button>
       </div>
       {params.map((p) => (
@@ -298,8 +313,8 @@ export default function ModelParametersPanel() {
   const seg = availableModels.find((m) => m.id === segModel);
   const det = availableDetectModels.find((m) => m.id === detectModel);
   // 증분 1: 라이브 파라미터만 노출(scope reload는 후속 단계).
-  const segParams = (seg?.parameters ?? []).filter((p) => p.scope !== "reload");
-  const detParams = (det?.parameters ?? []).filter((p) => p.scope !== "reload");
+  const segParams = (seg?.parameters ?? []).filter((p) => (p.scope ?? "live") === "live");
+  const detParams = (det?.parameters ?? []).filter((p) => (p.scope ?? "live") === "live");
 
   return (
     <div className="params-panel">
@@ -321,9 +336,21 @@ export default function ModelParametersPanel() {
         onChange={(k, v) => setDetectParam(detectModel, k, v)}
         onReset={() => resetDetectParams(detectModel)}
       />
-      <ReloadSettings />
+      <SettingsSection
+        scope="train"
+        title="학습 파라미터"
+        applyLabel="저장(다음 학습)"
+        note="(다음 enrollment에 적용 · 전역)"
+      />
+      <SettingsSection
+        scope="reload"
+        title="재로딩 설정"
+        applyLabel="적용(재적재)"
+        note="(적용 시 모델 재적재 · 전역)"
+      />
       <div className="params-hint">
-        라이브 값은 다음 분할/검사부터 적용됩니다(모델별 저장). 재로딩 설정은 "적용" 시 전역 반영됩니다.
+        라이브 값은 다음 분할/검사부터 적용됩니다(모델별 저장). 학습 파라미터는 "저장" 후 다음 학습에,
+        재로딩 설정은 "적용" 시 전역 반영됩니다.
       </div>
     </div>
   );

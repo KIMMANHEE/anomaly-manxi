@@ -60,6 +60,26 @@ def test_dlvp_clip_reload_keys_present():
     assert {"DLVP_CLIP_DEVICE", "DLVP_CLIP_MODEL"}.issubset(set(runtime_settings.RELOAD_KEYS))
 
 
+def test_train_keys_present_and_persist_without_flush(monkeypatch, tmp_path):
+    assert {"EFFICIENTAD_MODEL_SIZE", "EFFICIENTAD_ITERATIONS", "EFFICIENTAD_QUANTILE_A"}.issubset(
+        set(runtime_settings.TRAIN_KEYS)
+    )
+    monkeypatch.setenv("RUNTIME_SETTINGS_PATH", str(tmp_path / "rs.json"))
+    from app.services.segmentation.sam2_model import _GENERATOR_CACHE
+
+    _GENERATOR_CACHE[("dummy",)] = object()
+    try:
+        # 학습 키만 바꾸면 저장되되 추론 캐시는 플러시하지 않는다(reload와 구분)
+        runtime_settings.set_overrides({"EFFICIENTAD_ITERATIONS": "5000"})
+        assert runtime_settings.get("EFFICIENTAD_ITERATIONS") == "5000"
+        assert _GENERATOR_CACHE != {}
+        # GET /api/settings 값에 학습 키도 포함된다
+        assert "EFFICIENTAD_ITERATIONS" in runtime_settings.current()
+    finally:
+        runtime_settings.set_overrides({"EFFICIENTAD_ITERATIONS": ""})
+        _GENERATOR_CACHE.clear()
+
+
 def test_models_expose_reload_params():
     reload_ids = {p.id for p in get_seg_model("sam2").parameters() if p.scope == "reload"}
     assert {"SAM2_CHECKPOINT", "SAM2_MODEL_CFG", "SAM2_DEVICE"}.issubset(reload_ids)

@@ -1,144 +1,109 @@
-"""EfficientAD 품목 학습(enrollment) 스크립트 — anomalib v2.x (GPU PC 전용).
+"""EfficientAD 품목 학습(enrollment) — raw torch 재구현(anomalib Engine 비의존, GPU PC 전용).
 
-품목별 **정상 이미지 폴더**로 EfficientAD 모델 1개(OCOM)를 학습하고, 추론에 쓸 torch 산출물
-(model.pt)로 export 한다. 산출물 경로를 `EFFICIENTAD_MODEL_PATH`로 지정하면 백엔드의
-`efficient_ad` 검출 모델이 활성화된다(미설치/미학습이면 mock 폴백).
+품목별 **정상 이미지 폴더**로 student/AE를 학습하고(teacher는 사전학습 가중치 로드·동결), 검증
+정상셋에서 분위수 캘리브레이션을 산출해 **우리 단일 `.pt`**로 저장한다. 산출물 경로를
+`EFFICIENTAD_MODEL_PATH`로 지정하면 백엔드 `efficient_ad`가 활성화된다(미설치/미학습이면 mock 폴백).
 
-사전 준비(사용자 GPU PC, python3):
+사전 준비(GPU PC):
     python3 -m venv .venv-gpu && . .venv-gpu/bin/activate
-    pip install torch torchvision   # CUDA 버전에 맞게(https://pytorch.org)
-    pip install anomalib            # v2.x
+    pip install torch torchvision        # CUDA 버전에 맞게(https://pytorch.org)
+    # teacher 가중치: --teacher-dir 로 pretrained_teacher_{small|medium}.pth 경로를 주거나,
+    #               anomalib 설치 시 자동 다운로드(pip install anomalib)
 
 데이터 폴더 구조(예):
     datasets/<품목>/
-      train/good/        ← 정상 이미지(학습)            → --normal-dir
-      validation/good/   ← 정상 이미지(검증, 임계 캘리브레이션) → --normal-test-dir(선택)
-      validation/bad/    ← 결함 이미지(있으면 평가용)    → --abnormal-dir(선택)
+      train/good/        ← 정상 이미지(학습)                    → --normal-dir
+      validation/good/   ← 정상 이미지(검증, 분위수 캘리브레이션) → --normal-test-dir(권장)
 
 사용:
     python3 scripts/train_efficientad.py \
         --normal-dir datasets/<품목>/train/good \
+        --normal-test-dir datasets/<품목>/validation/good \
         --out models/<품목>.pt \
-        [--normal-test-dir datasets/<품목>/validation/good] \
-        [--abnormal-dir datasets/<품목>/validation/bad] \
-        [--imagenet-dir datasets/imagenette] [--model-size s] [--epochs 70]
+        [--imagenet-dir datasets/imagenette] [--model-size small] [--iterations 70000]
+        [--teacher-dir /path/to/pretrained_teacher_dir]
 
-주의(기획서 §9.6 / PDF):
-- batch_size는 학습·추론 모두 **1로 고정**(아니면 Shape Mismatch로 중단).
-- 전처리에 **Normalize 추가 금지**(EfficientAD가 on_train_start에서 자체 채널 mean/std 계산).
-- `num_workers=0`(멀티프로세싱 데드락 방지).
-- `imagenet_dir`은 penalty loss용 ImageNette 경로. 없으면 anomalib가 자동 다운로드(네트워크 필요).
-- 정상이 매우 적으면(<100장) PatchCore, (<10장) Dinomaly2가 더 적합할 수 있다(§9.3).
+주의(논문/참조 구현):
+- batch_size = **1 고정**(코드 강제). 전처리에 **Normalize 금지**(ImageNet 정규화는 모델 forward 내부 1회).
+- `imagenet_dir`은 penalty loss용 ImageNette. anomalib 설치 시 자동 다운로드.
+- 학습/추론 구조값(model_size·image_size·padding·pad_maps)은 `.pt`에 저장되어 추론 때 그대로 쓰인다.
 """
 from __future__ import annotations
 
 import argparse
-import inspect
-import shutil
 import sys
-from pathlib import Path
 
 
-def _filtered_kwargs(target, **kwargs) -> dict:
-    """설치된 anomalib 버전의 시그니처가 실제로 받는 인자만 남긴다(버전 내성)."""
+def _env_default(key: str, fallback):
+    """UI 학습 파라미터(추후 settings 영속) 또는 env를 기본값으로 사용."""
     try:
-        params = inspect.signature(target).parameters
-    except (TypeError, ValueError):
-        return kwargs
-    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
-        return kwargs  # **kwargs를 받으면 그대로
-    return {k: v for k, v in kwargs.items() if k in params}
+        from app.services import runtime_settings
+
+        v = runtime_settings.get(key)
+        return v if v not in (None, "") else fallback
+    except Exception:  # noqa: BLE001
+        return fallback
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="EfficientAD 품목 학습(enrollment) — anomalib v2.x")
+    ap = argparse.ArgumentParser(description="EfficientAD 품목 학습(enrollment) — raw torch")
     ap.add_argument("--normal-dir", required=True, help="정상 이미지 폴더(학습)")
-    ap.add_argument("--out", required=True, help="export할 torch 산출물 경로(model.pt)")
-    ap.add_argument("--normal-test-dir", default=None, help="정상 이미지 폴더(검증, 임계 캘리브레이션)")
-    ap.add_argument("--abnormal-dir", default=None, help="결함 이미지 폴더(선택, 평가용)")
+    ap.add_argument("--out", required=True, help="저장할 우리 단일 .pt 경로")
+    ap.add_argument("--normal-test-dir", default=None, help="정상 이미지 폴더(검증·분위수 캘리브레이션). 미지정 시 학습셋 재사용")
     ap.add_argument("--imagenet-dir", default="./datasets/imagenette", help="penalty loss용 ImageNette 경로")
-    ap.add_argument("--model-size", default="s", choices=["s", "m"], help="EfficientAD 크기(s/m)")
-    ap.add_argument("--epochs", type=int, default=70, help="최대 epoch 수")
-    ap.add_argument("--image-size", type=int, default=256, help="입력 정사각 해상도")
-    ap.add_argument("--lr", type=float, default=1e-4)
+    ap.add_argument("--teacher-dir", default=None, help="pretrained_teacher_{small|medium}.pth 가 있는 폴더(미지정 시 anomalib 자동 다운로드)")
+    ap.add_argument("--model-size", default=str(_env_default("EFFICIENTAD_MODEL_SIZE", "small")), choices=["small", "medium"])
+    ap.add_argument("--image-size", type=int, default=int(_env_default("EFFICIENTAD_IMAGE_SIZE", 256)))
+    ap.add_argument("--iterations", type=int, default=int(_env_default("EFFICIENTAD_ITERATIONS", 70000)))
+    ap.add_argument("--lr", type=float, default=float(_env_default("EFFICIENTAD_LR", 1e-4)))
     ap.add_argument("--weight-decay", type=float, default=1e-5)
+    ap.add_argument("--quantile-a", type=float, default=float(_env_default("EFFICIENTAD_QUANTILE_A", 0.9)))
+    ap.add_argument("--quantile-b", type=float, default=float(_env_default("EFFICIENTAD_QUANTILE_B", 0.995)))
+    ap.add_argument(
+        "--padding", action="store_true",
+        default=str(_env_default("EFFICIENTAD_PADDING", "")) in ("1", "true", "True"),
+        help="conv padding 사용(기본 off — 참조 구현 권장값)",
+    )
+    ap.add_argument(
+        "--no-pad-maps", action="store_true",
+        default=str(_env_default("EFFICIENTAD_PAD_MAPS", "1")) not in ("1", "true", "True"),
+        help="pad_maps 끄기(기본 on — 참조 구현 권장값)",
+    )
+    ap.add_argument("--device", default=None, help="cuda|cpu (기본 자동)")
     args = ap.parse_args()
 
     try:
-        from anomalib.data import Folder
-        from anomalib.engine import Engine
-        from anomalib.models import EfficientAd
-    except ImportError as exc:  # 안내 메시지로 명확히 실패
+        from app.services.detection.efficientad.train import train_efficientad
+    except ImportError as exc:
         print(
-            "anomalib/torch가 설치되지 않았습니다. GPU PC에서 'pip install anomalib torch'"
-            f" 후 다시 실행하세요. (원인: {exc})",
+            f"torch/torchvision가 필요합니다(GPU PC에서 설치). 원인: {exc}",
             file=sys.stderr,
         )
         return 2
 
-    normal_dir = Path(args.normal_dir)
-    if not normal_dir.is_dir():
-        print(f"정상 이미지 폴더가 없습니다: {normal_dir}", file=sys.stderr)
-        return 2
-
-    out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-
-    # 데이터모듈 — batch=1·num_workers=0 고정, image_size·normal_test_dir·abnormal_dir은
-    # 설치된 버전이 받는 인자만 전달(시그니처 필터).
-    folder_kwargs = _filtered_kwargs(
-        Folder,
-        name=out.stem,
-        root=str(normal_dir.parent),
-        normal_dir=normal_dir.name,
-        abnormal_dir=(Path(args.abnormal_dir).name if args.abnormal_dir else None),
-        normal_test_dir=(Path(args.normal_test_dir).name if args.normal_test_dir else None),
-        image_size=(args.image_size, args.image_size),
-        train_batch_size=1,
-        eval_batch_size=1,
-        num_workers=0,
-    )
-    datamodule = Folder(**folder_kwargs)
-
-    # anomalib v2.x의 EfficientAdModelSize 값은 "small"/"medium" → CLI 약어를 매핑.
-    model_size = {"s": "small", "m": "medium"}.get(args.model_size, args.model_size)
-    model_kwargs = _filtered_kwargs(
-        EfficientAd,
-        imagenet_dir=args.imagenet_dir,
-        model_size=model_size,
-        lr=args.lr,
-        weight_decay=args.weight_decay,
-    )
-    model = EfficientAd(**model_kwargs)
-
-    engine_kwargs = _filtered_kwargs(
-        Engine,
-        max_epochs=args.epochs,
-        default_root_dir=str(out.parent / "anomalib_runs"),
-        accelerator="auto",
-        devices=1,
-    )
-    engine = Engine(**engine_kwargs)
-
-    print(f"[train] EfficientAD({args.model_size}) 학습 시작 — 정상: {normal_dir}")
-    engine.fit(model=model, datamodule=datamodule)
-
-    # 추론(TorchInferencer)에서 로드 가능한 torch 산출물로 export.
-    exported = engine.export(
-        model=model,
-        export_type="torch",
-        export_root=str(out.parent),
-    )
-    # export 반환 경로가 있으면 --out으로 복사해 EFFICIENTAD_MODEL_PATH를 단순화.
-    if exported and Path(exported).is_file():
-        if Path(exported).resolve() != out.resolve():
-            shutil.copy(str(exported), str(out))
-        print(f"[train] 완료 → {out}  (export 원본: {exported})")
-    else:
-        print(
-            f"[train] 완료. export_root={out.parent} 아래 생성된 torch model.pt를 "
-            f"'{out}'로 두고 EFFICIENTAD_MODEL_PATH로 지정하세요."
+    try:
+        out = train_efficientad(
+            normal_dir=args.normal_dir,
+            val_normal_dir=args.normal_test_dir,
+            imagenet_dir=args.imagenet_dir,
+            out=args.out,
+            model_size=args.model_size,
+            image_size=args.image_size,
+            iterations=args.iterations,
+            lr=args.lr,
+            weight_decay=args.weight_decay,
+            padding=args.padding,
+            pad_maps=not args.no_pad_maps,
+            quantile_a=args.quantile_a,
+            quantile_b=args.quantile_b,
+            teacher_dir=args.teacher_dir,
+            device=args.device,
         )
+    except (FileNotFoundError, RuntimeError, ValueError) as exc:
+        print(f"학습 실패: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"[train] 완료 → {out}")
     print(f"[train] export EFFICIENTAD_MODEL_PATH={out}")
     return 0
 
