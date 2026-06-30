@@ -28,18 +28,20 @@ def _conv_bn_act(cin: int, cout: int, k: int = 3, s: int = 1, p: int | None = No
 # transposed conv ×2로 1024² mask feature 생성, 입력 저수준 feature 가산 후 conv로 최종 분할맵.
 # --------------------------------------------------------------------------- #
 class MaskRefinement(nn.Module):
-    """SAM2 multi-scale feature를 UNet 융합해 고해상도(1024²) 마스크를 만든다.
+    """SAM2 multi-scale feature + **prompt-조건화 마스크**를 UNet 융합해 고해상도(1024²) 마스크 생성.
 
-    in_channels: (obj_embed_c, feat256_c, feat128_c, feat64_c) — 백본에서 실제 채널을 받아 맞춘다.
+    in_channels: (feat256_c, feat128_c, feat64_c) — 백본에서 실제 채널을 받아 맞춘다.
+    prompt_c   : SAM2 mask decoder의 prompt-조건화 low-res 마스크 채널(보통 1). 이게 있어야
+                 coarse 마스크 프롬프트가 출력에 반영된다(없으면 MR이 프롬프트를 무시 → N영역 붕괴).
     중간 supervision(논문 식 3)을 위해 각 decoder block의 보조 로짓도 함께 반환한다.
     """
 
     def __init__(
         self,
-        obj_embed_c: int,
         feat256_c: int,
         feat128_c: int,
         feat64_c: int,
+        prompt_c: int = 1,
         mid: int = 64,
     ):
         super().__init__()
@@ -47,13 +49,13 @@ class MaskRefinement(nn.Module):
         self.reduce64 = _conv_bn_act(feat64_c, mid)
         self.reduce128 = _conv_bn_act(feat128_c, mid)
         self.reduce256 = _conv_bn_act(feat256_c, mid)
-        self.reduce_obj = _conv_bn_act(obj_embed_c, mid)  # 256² object embedding
+        self.reduce_prompt = _conv_bn_act(prompt_c, mid)  # prompt-조건화 마스크(256²)
 
         # decoder block: upsample(transposed conv) + skip concat + conv
         self.up64_128 = nn.ConvTranspose2d(mid, mid, 2, 2)
         self.dec128 = _conv_bn_act(mid * 2, mid)
         self.up128_256 = nn.ConvTranspose2d(mid, mid, 2, 2)
-        self.dec256 = _conv_bn_act(mid * 3, mid)  # +reduce256 +reduce_obj
+        self.dec256 = _conv_bn_act(mid * 3, mid)  # +reduce256 +reduce_prompt
         self.up256_512 = nn.ConvTranspose2d(mid, mid, 2, 2)
         self.dec512 = _conv_bn_act(mid, mid)
         self.up512_1024 = nn.ConvTranspose2d(mid, mid, 2, 2)
@@ -70,7 +72,7 @@ class MaskRefinement(nn.Module):
 
     def forward(
         self,
-        obj_embed: torch.Tensor,      # (B, obj_embed_c, 256, 256)
+        prompt_mask: torch.Tensor,    # (B, prompt_c, 256, 256) — SAM2 prompt-조건화 마스크
         feat256: torch.Tensor,        # (B, feat256_c, 256, 256)
         feat128: torch.Tensor,        # (B, feat128_c, 128, 128)
         feat64: torch.Tensor,         # (B, feat64_c, 64, 64)
@@ -81,7 +83,7 @@ class MaskRefinement(nn.Module):
         x = self.dec128(torch.cat([x, self.reduce128(feat128)], 1))
         a128 = self.aux128(x)
         x = self.up128_256(x)                           # 256²
-        x = self.dec256(torch.cat([x, self.reduce256(feat256), self.reduce_obj(obj_embed)], 1))
+        x = self.dec256(torch.cat([x, self.reduce256(feat256), self.reduce_prompt(prompt_mask)], 1))
         a256 = self.aux256(x)
         x = self.up256_512(x)                           # 512²
         x = self.dec512(x)

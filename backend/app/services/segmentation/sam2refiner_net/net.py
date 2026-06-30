@@ -40,19 +40,19 @@ class SAM2RefinerNet(nn.Module):
     def _build_modules(self, ch: dict) -> None:
         if "MR" in self.active_modules:
             self.mr = MaskRefinement(
-                obj_embed_c=int(ch["obj_embed_c"]),
                 feat256_c=int(ch["feat256_c"]),
                 feat128_c=int(ch["feat128_c"]),
                 feat64_c=int(ch["feat64_c"]),
+                prompt_c=int(ch.get("prompt_c", 1)),
             ).to(self.device)
         self.module_channels = ch
 
-    def _ensure_modules(self, obj_embed, feat256, feat128, feat64) -> None:
+    def _ensure_modules(self, prompt_mask, feat256, feat128, feat64) -> None:
         if self.mr is not None:
             return
         self._build_modules(
             {
-                "obj_embed_c": obj_embed.shape[1],
+                "prompt_c": prompt_mask.shape[1],
                 "feat256_c": feat256.shape[1],
                 "feat128_c": feat128.shape[1],
                 "feat64_c": feat64.shape[1],
@@ -64,16 +64,18 @@ class SAM2RefinerNet(nn.Module):
         """RGB(H,W,3) + coarse bool mask → 1024² 마스크 로짓(학습/추론 공용).
 
         SAM2 백본 부분은 no_grad(동결 상수), MR은 grad 흐름(학습 대상).
+        coarse 마스크는 SAM2 mask decoder를 거쳐 **prompt-조건화 마스크**가 되고, 이게 MR의 입력이
+        되어 출력이 프롬프트에 반응한다(N개 마스크가 각자 다른 결과로 정제됨).
         """
         self.backbone.set_image(rgb)
-        obj_embed, _low = self.backbone.decode_with_mask(coarse_mask)
+        _obj, prompt_mask = self.backbone.decode_with_mask(coarse_mask)  # prompt_mask: (1,1,256,256)
         feats = self.backbone.feats
         feat256, feat128 = feats["high_res_feats"]  # (256², 128²)
         feat64 = feats["image_embed"]               # 64²
-        self._ensure_modules(obj_embed, feat256, feat128, feat64)
+        self._ensure_modules(prompt_mask, feat256, feat128, feat64)
 
         image_1024 = self._image_1024(rgb)
-        logits, aux = self.mr(obj_embed, feat256, feat128, feat64, image_1024)
+        logits, aux = self.mr(prompt_mask, feat256, feat128, feat64, image_1024)
         return (logits, aux) if return_aux else logits
 
     def _image_1024(self, rgb: np.ndarray) -> torch.Tensor:
