@@ -17,17 +17,18 @@ _ADJUST_KEYWORDS = (
 
 
 def auto_roi(image_width: int, image_height: int) -> Roi:
-    """검사 이미지 로드 시 VLM이 대략적인 ROI를 자동 설정 — Phase 1 placeholder.
+    """검사 이미지 로드 시 대략적인 ROI를 자동 설정 — Phase 1 placeholder.
 
     Phase 2: 여기에서 VLM(이미지 이해)으로 검사 대상 영역을 추정한다.
-    지금은 이미지 중앙 약 70% 영역을 사각형 ROI로 반환한다.
+    지금은 여백 없이 **이미지 전체**를 사각형 ROI로 반환한다(마진 제거).
     """
-    margin = 0.15
-    x = image_width * margin
-    y = image_height * margin
-    w = max(1.0, image_width * (1 - 2 * margin))
-    h = max(1.0, image_height * (1 - 2 * margin))
-    return Roi(shape=RoiShape.rect, x=x, y=y, width=w, height=h)
+    return Roi(
+        shape=RoiShape.rect,
+        x=0.0,
+        y=0.0,
+        width=max(1.0, float(image_width)),
+        height=max(1.0, float(image_height)),
+    )
 
 
 def has_adjust_intent(message: str) -> bool:
@@ -93,13 +94,11 @@ def refine_roi(rough: Roi, image_width: int, image_height: int) -> Roi:
         # polygon은 현재 그대로 통과 (Phase 2에서 스냅/보정)
         return rough
 
-    # rect: 5% 안쪽으로 수축해 "보정된 듯한" 결과를 만들고 경계 클램프
-    pad_x = rough.width * 0.05
-    pad_y = rough.height * 0.05
-    x = max(0.0, rough.x + pad_x)
-    y = max(0.0, rough.y + pad_y)
-    w = max(1.0, rough.width - 2 * pad_x)
-    h = max(1.0, rough.height - 2 * pad_y)
+    # rect: 수축 없이 사용자가 그린 박스를 그대로 사용하고 이미지 경계로만 클램프(마진 제거).
+    x = max(0.0, rough.x)
+    y = max(0.0, rough.y)
+    w = max(1.0, rough.width)
+    h = max(1.0, rough.height)
     if x + w > image_width:
         w = max(1.0, image_width - x)
     if y + h > image_height:

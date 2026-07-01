@@ -56,16 +56,16 @@ def test_roi_refine_clamps():
     assert refined["x"] >= 10
 
 
-def test_roi_auto_returns_centered_box():
+def test_roi_auto_returns_full_image():
     r = client.post("/api/roi/auto", json={"image_width": 1000, "image_height": 800})
     assert r.status_code == 200
     roi = r.json()["roi"]
     assert roi["shape"] == "rect"
-    # 중앙 ~70% 영역 (15% 마진)
-    assert roi["x"] == 150
-    assert roi["y"] == 120
-    assert roi["width"] == 700
-    assert roi["height"] == 560
+    # 마진 제거 → 이미지 전체
+    assert roi["x"] == 0
+    assert roi["y"] == 0
+    assert roi["width"] == 1000
+    assert roi["height"] == 800
 
 
 def test_chat_adjusts_roi_from_prompt():
