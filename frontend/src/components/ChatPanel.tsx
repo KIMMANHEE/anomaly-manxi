@@ -98,7 +98,7 @@ export default function ChatPanel() {
           >
             ⚙ 파라미터
           </button>
-          <button className="tool" onClick={() => setShowTrain(true)} title="EfficientAD 학습 콘솔">
+          <button className="tool" onClick={() => setShowTrain(true)} title="학습 콘솔 (EfficientAD · SAM2Refiner)">
             🎓 학습
           </button>
           <button className="tool" onClick={onClear} disabled={busy}>

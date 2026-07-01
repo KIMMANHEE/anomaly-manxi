@@ -22,9 +22,26 @@ def test_training_unavailable_in_dev():
 
 def test_status_endpoint_shape():
     body = client.get("/api/train/status").json()
-    for key in ("state", "step", "total", "progress", "metrics", "available", "unavailable_reason"):
+    for key in ("state", "engine", "step", "total", "progress", "metrics", "available", "unavailable_reason"):
         assert key in body
     assert body["available"] is False  # dev
+    assert body["engine"] == "efficient_ad"  # 기본 엔진
+
+
+def test_sam2refiner_start_rejected_in_dev():
+    # SAM2Refiner 엔진도 스키마 검증을 통과하고 매니저에서 torch 미설치로 거부돼야 한다.
+    r = client.post(
+        "/api/train/start",
+        json={
+            "engine": "sam2_refiner",
+            "out": "models/sr.pt",
+            "image_dir": "datasets/x/images",
+            "mask_dir": "datasets/x/masks",
+            "epochs": 5,
+        },
+    )
+    assert r.status_code == 409
+    assert "torch" in r.json()["detail"]
 
 
 def test_start_rejected_in_dev():

@@ -151,9 +151,14 @@ export async function postDetect(
 }
 
 // ---------- 학습 콘솔(/api/train) ----------
+export type TrainEngine = "efficient_ad" | "sam2_refiner";
+
 export interface TrainStartParams {
-  normal_dir: string;
+  engine?: TrainEngine;
   out: string;
+  device?: string | null;
+  // --- EfficientAD 전용 ---
+  normal_dir?: string;
   val_normal_dir?: string | null;
   imagenet_dir?: string;
   teacher_dir?: string | null;
@@ -166,20 +171,33 @@ export interface TrainStartParams {
   quantile_b?: number;
   padding?: boolean;
   pad_maps?: boolean;
-  device?: string | null;
+  // --- SAM2Refiner 전용 ---
+  image_dir?: string;
+  mask_dir?: string;
+  modules?: string;
+  epochs?: number;
+  sam2_lr?: number;
+  accum?: number;
+  init_from?: string | null;
+  max_pairs?: number | null;
+  log_every?: number;
 }
 
 export interface TrainMetric {
   step: number;
   loss: number;
-  st: number;
-  ae: number;
-  stae: number;
-  lr: number;
+  // EfficientAD 지표
+  st?: number;
+  ae?: number;
+  stae?: number;
+  lr?: number;
+  // SAM2Refiner 지표
+  epoch?: number;
 }
 
 export interface TrainStatus {
   state: string;
+  engine?: TrainEngine;
   phase: string;
   step: number;
   total: number;
@@ -235,7 +253,7 @@ export const pauseTrain = () => trainControl("pause");
 export const resumeTrain = () => trainControl("resume");
 export const stopTrain = () => trainControl("stop");
 
-export async function applyTrainedModel(): Promise<{ applied: string }> {
+export async function applyTrainedModel(): Promise<{ applied: string; engine?: TrainEngine }> {
   const r = await fetch("/api/train/apply", { method: "POST" });
   if (!r.ok) {
     const detail = await r.json().catch(() => ({}));
