@@ -18,6 +18,7 @@ from fastapi import APIRouter, HTTPException, Query
 from app.schemas import TrainStartRequest
 from app.services import runtime_settings
 from app.services.detection import list_model_infos as list_detect_infos
+from app.services.segmentation import list_model_infos as list_segment_infos
 from app.services.training import manager
 
 router = APIRouter()
@@ -109,10 +110,23 @@ def train_stop() -> dict:
 
 @router.post("/train/apply")
 def train_apply() -> dict:
-    """완료된 학습 산출물을 검출 모델 경로로 적용(EFFICIENTAD_MODEL_PATH)."""
+    """완료된 학습 산출물을 해당 엔진 경로로 적용.
+
+    - efficient_ad → 검출 모델 경로(EFFICIENTAD_MODEL_PATH)
+    - sam2_refiner → 분할 정밀화 체크포인트(SAM2REFINER_TRAINED_CHECKPOINT)
+    """
     if not manager.out_path:
         raise HTTPException(status_code=400, detail="적용할 완료된 모델이 없습니다.")
     if not os.path.isfile(manager.out_path):
         raise HTTPException(status_code=400, detail=f"산출물 파일이 없습니다: {manager.out_path}")
-    values = runtime_settings.set_overrides({"EFFICIENTAD_MODEL_PATH": manager.out_path})
-    return {"applied": manager.out_path, "values": values, "detect_models": list_detect_infos()}
+    if manager.engine == "sam2_refiner":
+        values = runtime_settings.set_overrides({"SAM2REFINER_TRAINED_CHECKPOINT": manager.out_path})
+    else:
+        values = runtime_settings.set_overrides({"EFFICIENTAD_MODEL_PATH": manager.out_path})
+    return {
+        "applied": manager.out_path,
+        "engine": manager.engine,
+        "values": values,
+        "detect_models": list_detect_infos(),
+        "segment_models": list_segment_infos(),
+    }

@@ -89,6 +89,9 @@ def train_sam2refiner(
     image_size: tuple[int, int] = (1024, 1024),
     lambda_aux: float = 0.3,
     on_step=None,
+    on_phase=None,
+    on_total=None,
+    should_pause=None,
     should_stop=None,
     max_pairs: int | None = None,
     log_every: int = 50,
@@ -96,7 +99,16 @@ def train_sam2refiner(
     """학습 모듈(Phase1: MR)을 학습하고 단일 .pt로 저장. 반환: out 경로.
 
     init_from: 사전학습 .pt에서 이어 학습(파인튜닝). active_modules 기본 ["MR"].
+
+    선택 훅(학습 콘솔/UI 운용용 — CLI는 None이라 영향 없음):
+    - `on_step(step, loss: float, epoch)` : step별 진행 보고(지표 그래프/표).
+    - `on_phase(name: str)`               : 단계 전환("preparing"|"training"|"saving").
+    - `on_total(total: int)`              : 총 스텝 수(epochs×쌍 수) 통보(쌍 집계 후 1회).
+    - `should_pause() -> bool`            : True면 대기(일시정지). 협조적.
+    - `should_stop() -> bool`             : True면 학습 루프 중단(현재까지로 저장).
     """
+    import time
+
     import cv2
     import numpy as np
     import torch
@@ -110,11 +122,15 @@ def train_sam2refiner(
         "SAM2_DEVICE"
     ) or ("cuda" if torch.cuda.is_available() else "cpu")
 
+    if on_phase:
+        on_phase("preparing")
     pairs = _list_pairs(image_dir, mask_dir)
     if max_pairs:
         pairs = pairs[:max_pairs]
     if not pairs:
         raise RuntimeError(f"학습 쌍을 찾지 못함: image_dir={image_dir} mask_dir={mask_dir}")
+    if on_total:
+        on_total(len(pairs) * epochs)
     logger.info("학습 쌍 %d개 · device=%s · modules=%s", len(pairs), device, active_modules)
 
     if init_from and os.path.isfile(init_from):
@@ -128,14 +144,23 @@ def train_sam2refiner(
     step = 0
     loss_ema: float | None = None  # 노이즈 완화용 지수이동평균(추세 가시화)
     opt = None  # 첫 forward로 모듈 생성된 뒤 옵티마이저 구성
+    if on_phase:
+        on_phase("training")
     for epoch in range(epochs):
         order = rng.permutation(len(pairs))
         opt_accum = 0
         for idx in order:
             if should_stop and should_stop():
                 logger.info("중지 요청 → 학습 종료")
+                if on_phase:
+                    on_phase("saving")
                 save_sam2refiner(net, out, image_size)
                 return out
+            # 일시정지: stop이 오기 전까지 협조적으로 대기.
+            while should_pause and should_pause():
+                if should_stop and should_stop():
+                    break
+                time.sleep(0.2)
             ip, mp = pairs[idx]
             rgb = cv2.cvtColor(cv2.imread(ip), cv2.COLOR_BGR2RGB)
             gt = cv2.imread(mp, cv2.IMREAD_GRAYSCALE) > 127
@@ -180,6 +205,8 @@ def train_sam2refiner(
         save_sam2refiner(net, out, image_size)
         logger.info("epoch %d 완료 → 체크포인트 저장: %s", epoch, out)
 
+    if on_phase:
+        on_phase("saving")
     save_sam2refiner(net, out, image_size)
     logger.info("학습 완료 → 저장: %s", out)
     return out

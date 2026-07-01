@@ -242,12 +242,22 @@ class SettingsResponse(BaseModel):
 # /api/train — 학습 콘솔(EfficientAD enrollment를 UI에서 운용)
 # --------------------------------------------------------------------------- #
 class TrainStartRequest(BaseModel):
-    """학습 시작 파라미터. 경로는 서버(데이터셋 베이스) 기준 상대/절대."""
+    """학습 시작 파라미터. 경로는 서버(데이터셋 베이스) 기준 상대/절대.
+
+    `engine`으로 학습 엔진을 고른다:
+    - "efficient_ad"(기본): 이상탐지 enrollment(정상 이미지 → teacher/student/AE).
+    - "sam2_refiner": 분할 정밀화 학습(HQSeg-44K 등 이미지/GT마스크 쌍 → MR 모듈).
+    필드는 엔진별로 사용하는 것만 채우면 되며, 검증은 매니저(`start`)가 엔진에 맞춰 수행한다.
+    """
 
     model_config = ConfigDict(protected_namespaces=())  # model_size 등 model_ 접두 허용
 
-    normal_dir: str                       # 정상 이미지(학습) 폴더
-    out: str                              # 저장할 우리 .pt 경로
+    engine: Literal["efficient_ad", "sam2_refiner"] = "efficient_ad"
+    out: str                              # 저장할 우리 .pt 경로(공통)
+    device: str | None = None             # cuda|cpu|None(자동, 공통)
+
+    # --- EfficientAD(이상탐지) 전용 ---
+    normal_dir: str = ""                  # 정상 이미지(학습) 폴더
     val_normal_dir: str | None = None     # 정상 이미지(검증·캘리브레이션)
     imagenet_dir: str = "datasets/imagenette2/train"  # penalty용 ImageNette
     teacher_dir: str | None = "models/efficientad_pretrained_weights"  # 사전학습 teacher(.pth) 폴더
@@ -260,7 +270,17 @@ class TrainStartRequest(BaseModel):
     quantile_b: float = 0.995
     padding: bool = False
     pad_maps: bool = True
-    device: str | None = None             # cuda|cpu|None(자동)
+
+    # --- SAM2Refiner(분할 정밀화) 전용 ---
+    image_dir: str = ""                   # 학습 이미지 폴더
+    mask_dir: str = ""                    # GT 마스크 폴더(같은 stem)
+    modules: str = "MR"                   # 활성 모듈(쉼표): 현재 MR(LA/PR은 Phase 2/3)
+    epochs: int = 20
+    sam2_lr: float = 1e-3                 # SAM2Refiner 학습률(EfficientAD lr과 분리)
+    accum: int = 8                        # grad accumulation(유효 배치)
+    init_from: str | None = None          # 사전학습 .pt에서 이어 학습(파인튜닝)
+    max_pairs: int | None = None          # 디버그: 학습 쌍 상한
+    log_every: int = 50                   # loss 로그 주기(step)
 
 
 # ChatResponse가 뒤에 정의된 SegmentOp를 forward ref로 참조하므로 재구성
