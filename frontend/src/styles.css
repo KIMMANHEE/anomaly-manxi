@@ -663,6 +663,52 @@ body {
 .param-text-wide {
   width: 220px;
 }
+
+/* ---------- ⚙ 파라미터 모달(추론 설정) ---------- */
+.params-modal {
+  max-width: 560px;
+}
+.params-modal .params-panel {
+  max-height: none;
+  overflow: visible;
+  border: none;
+  margin: 0;
+  background: transparent;
+}
+/* 모델 탭 */
+.param-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 6px;
+}
+.param-tab {
+  padding: 4px 10px;
+  font-size: 11px;
+  color: var(--muted, #94a3b8);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px 6px 0 0;
+  cursor: pointer;
+}
+.param-tab:hover {
+  color: var(--text);
+}
+.param-tab.active {
+  color: var(--text);
+  background: var(--panel-2);
+  border-bottom-color: var(--panel-2);
+  font-weight: 600;
+}
+.param-tab-dot {
+  color: #fbbf24;
+  margin-left: 3px;
+}
+.param-tab-kind {
+  font-size: 11px;
+  color: var(--muted, #94a3b8);
+}
 .param-warn {
   color: #fbbf24;
   font-weight: normal;

@@ -11,6 +11,8 @@ import {
   type TrainStartParams,
   type TrainStatus,
 } from "../lib/api";
+import { useAppStore } from "../store/useAppStore";
+import { SettingsFormSection } from "./ModelParametersPanel";
 
 const BUSY = new Set(["preparing", "running", "paused", "calibrating", "saving"]);
 
@@ -115,6 +117,11 @@ export default function TrainingConsole({ open, onClose }: { open: boolean; onCl
   const [status, setStatus] = useState<TrainStatus | null>(null);
   const [msg, setMsg] = useState("");
   const timer = useRef<number | null>(null);
+
+  // EfficientAD의 저장형 학습 파라미터(scope=train) — 파라미터 모달에서 이리로 이동.
+  const availableDetectModels = useAppStore((s) => s.availableDetectModels);
+  const trainParams =
+    availableDetectModels.find((m) => m.id === "efficient_ad")?.parameters.filter((p) => p.scope === "train") ?? [];
 
   const set = <K extends keyof TrainStartParams>(k: K, v: TrainStartParams[K]) =>
     setForm((f) => ({ ...f, [k]: v }));
@@ -224,6 +231,17 @@ export default function TrainingConsole({ open, onClose }: { open: boolean; onCl
               <label className="train-check"><input type="checkbox" checked={!!form.padding} onChange={(e) => set("padding", e.target.checked)} /> padding</label>
               <label className="train-check"><input type="checkbox" checked={!!form.pad_maps} onChange={(e) => set("pad_maps", e.target.checked)} /> pad_maps</label>
             </div>
+
+            {/* 저장형 학습 파라미터(scope=train) — CLI 학습이 읽는 기본값. 위 폼은 이 콘솔의 1회 실행용. */}
+            {trainParams.length > 0 && (
+              <SettingsFormSection
+                scope="train"
+                title="학습 파라미터(저장·CLI 기본값)"
+                applyLabel="저장(다음 학습)"
+                note="(전역 · 명령줄 학습이 읽음)"
+                params={trainParams}
+              />
+            )}
           </div>
 
           {/* 우: 컨트롤·모니터 */}

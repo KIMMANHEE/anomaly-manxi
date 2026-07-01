@@ -21,8 +21,7 @@ export default function ChatPanel() {
   const selected = inspectionImages.find((i) => i.id === selectedId) ?? null;
 
   const [text, setText] = useState("");
-  // ⚙ 파라미터 팝오버: 토글(⚙)·✕·Esc로만 여닫고 바깥 클릭으로는 닫지 않는다
-  // (검사 반복 루프에서 "확정 & 검사"를 눌러도 패널이 유지되도록).
+  // ⚙ 파라미터: 🎓 학습처럼 모달(팝업)로 띄운다. ✕·Esc·배경 클릭으로 닫는다.
   const [showParams, setShowParams] = useState(false);
   const [showTrain, setShowTrain] = useState(false);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -106,23 +105,25 @@ export default function ChatPanel() {
             clear
           </button>
         </span>
-        {showParams && (
-          <div className="params-popover" role="dialog" aria-label="모델 파라미터">
-            <div className="params-popover-head">
-              <span>모델 파라미터</span>
-              <button
-                className="tool"
-                onClick={() => setShowParams(false)}
-                aria-label="닫기"
-                title="닫기 (Esc)"
-              >
+      </div>
+      {showParams && (
+        <div className="modal-backdrop" onClick={() => setShowParams(false)}>
+          <div
+            className="modal params-modal"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-label="모델 파라미터"
+          >
+            <div className="modal-head">
+              <span>모델 파라미터 (추론 설정)</span>
+              <button className="tool" onClick={() => setShowParams(false)} aria-label="닫기" title="닫기 (Esc)">
                 ✕
               </button>
             </div>
             <ModelParametersPanel />
           </div>
-        )}
-      </div>
+        </div>
+      )}
       <div className="chat-messages" ref={listRef}>
         {messages.map((m, i) => (
           <div key={i} className={`bubble ${m.role}`}>
