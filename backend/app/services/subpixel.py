@@ -2,12 +2,15 @@
 
 그레이스케일 이미지에 2×2 커널을 stride=1로 슬라이딩하며 인접 픽셀 관계를 수치화한다.
 padding 없이 valid하게 계산하면 (H-1)×(W-1)이 되므로, 원본 크기를 유지하기 위해 마지막
-행/열을 edge 복제(replicate)로 채운다. 결과는 시각화를 위해 uint8로 정규화한다.
+행/열을 edge 복제(replicate)로 채운다.
 
-연산 종류(op):
-- "dxdy"     : 가로/세로 차분을 컬러 합성(R=dx, G=dy)해 방향별 변화를 한 화면에.
-- "dx"       : 가로 방향 밝기 변화량 I(x+1,y)-I(x,y)
-- "dy"       : 세로 방향 밝기 변화량 I(x,y+1)-I(x,y)
+표시는 **float 스칼라 필드 → min/max 창(0~100%) 적용 → jet 히트맵(컬러)** 순으로 한다.
+슬라이더가 값 범위의 [min%, max%] 구간을 색 스케일 전체로 펼치고, 그 밖은 양끝 색으로 클램프한다.
+
+연산 종류(op) — 모두 단일 스칼라 필드(히트맵 대상):
+- "dxdy"     : gradient magnitude √(dx²+dy²)  (방향 무시, 세기)
+- "dx"       : 가로 방향 밝기 변화량 I(x+1,y)-I(x,y) (부호 있음)
+- "dy"       : 세로 방향 밝기 변화량 I(x,y+1)-I(x,y) (부호 있음)
 - "roberts"  : Roberts Cross 대각선 차분 magnitude
 - "bilinear" : 2×2 평균 보간값(subpixel 위치의 밝기값 자체)
 
@@ -19,7 +22,7 @@ import numpy as np
 
 # 프론트 드롭박스와 공유하는 연산 목록(id/label). 순서 = 표시 순서.
 OPS: tuple[tuple[str, str], ...] = (
-    ("dxdy", "dx,dy (합성)"),
+    ("dxdy", "dx,dy 크기 (√dx²+dy²)"),
     ("dx", "dx (가로 차분)"),
     ("dy", "dy (세로 차분)"),
     ("roberts", "Roberts Cross"),
@@ -74,20 +77,10 @@ def compute_bilinear_subpixel(img: np.ndarray) -> np.ndarray:
     return out
 
 
-def normalize_to_uint8(arr: np.ndarray) -> np.ndarray:
-    """결과를 8bit 이미지로 min-max 정규화(저장/시각화용)."""
-    arr = arr.astype(np.float32)
-    amin, amax = float(arr.min()), float(arr.max())
-    if amax - amin < 1e-6:
-        return np.zeros_like(arr, dtype=np.uint8)
-    norm = (arr - amin) / (amax - amin) * 255.0
-    return norm.astype(np.uint8)
+def compute_raw(gray: np.ndarray, op: str) -> np.ndarray:
+    """그레이스케일 (H,W) → 연산 결과 **float32 스칼라 필드** (H,W). 정규화/색상 전.
 
-
-def compute(gray: np.ndarray, op: str) -> np.ndarray:
-    """그레이스케일 (H,W) → 연산 결과 uint8 이미지.
-
-    "dxdy"는 (H,W,3) RGB(R=dx, G=dy), 나머지는 (H,W) 그레이스케일을 반환한다.
+    "dxdy"는 gradient magnitude √(dx²+dy²)로 단일 스칼라화한다.
     """
     if op not in _OP_IDS:
         raise ValueError(f"알 수 없는 연산: {op!r} (가능: {sorted(_OP_IDS)})")
@@ -96,17 +89,50 @@ def compute(gray: np.ndarray, op: str) -> np.ndarray:
 
     if op == "dxdy":
         dx, dy = compute_dxdy(gray)
-        r = normalize_to_uint8(dx)
-        g = normalize_to_uint8(dy)
-        b = np.zeros_like(r, dtype=np.uint8)
-        return np.stack([r, g, b], axis=-1)
+        return np.sqrt(dx.astype(np.float32) ** 2 + dy.astype(np.float32) ** 2)
     if op == "dx":
         dx, _ = compute_dxdy(gray)
-        return normalize_to_uint8(dx)
+        return dx.astype(np.float32)
     if op == "dy":
         _, dy = compute_dxdy(gray)
-        return normalize_to_uint8(dy)
+        return dy.astype(np.float32)
     if op == "roberts":
-        return normalize_to_uint8(compute_roberts_cross(gray))
-    # bilinear
-    return normalize_to_uint8(compute_bilinear_subpixel(gray))
+        return compute_roberts_cross(gray)
+    return compute_bilinear_subpixel(gray)  # bilinear
+
+
+def _jet(norm: np.ndarray) -> np.ndarray:
+    """0..1 스칼라 맵 → RGB(0..255) jet 컬러맵. (H,W) → (H,W,3) uint8."""
+    v = np.clip(norm, 0.0, 1.0)
+    r = np.clip(1.5 - np.abs(4 * v - 3), 0, 1)
+    g = np.clip(1.5 - np.abs(4 * v - 2), 0, 1)
+    b = np.clip(1.5 - np.abs(4 * v - 1), 0, 1)
+    return (np.stack([r, g, b], axis=-1) * 255).astype(np.uint8)
+
+
+def render_heatmap(
+    gray: np.ndarray, op: str, min_pct: float = 0.0, max_pct: float = 100.0
+) -> tuple[np.ndarray, float, float]:
+    """연산 → [min%, max%] 창으로 정규화 → jet 히트맵(RGB uint8) 반환.
+
+    슬라이더(min_pct, max_pct ∈ [0,100])가 값 범위의 하한/상한 %를 지정한다:
+    구간 [vmin+min%·span, vmin+max%·span]을 색 스케일 [0,1] 전체로 펼치고, 그 밖은 클램프.
+    반환: (RGB (H,W,3) uint8, vmin, vmax) — vmin/vmax는 원본 값 범위(정보 표시용).
+    """
+    raw = compute_raw(gray, op)
+    vmin = float(raw.min())
+    vmax = float(raw.max())
+    span = vmax - vmin
+
+    lo = max(0.0, min(100.0, float(min_pct)))
+    hi = max(0.0, min(100.0, float(max_pct)))
+    if hi <= lo:  # 상한이 하한 이하로 오면 아주 얇은 창으로 보정
+        hi = min(100.0, lo + 1e-3)
+
+    if span < 1e-6:  # 완전히 평평 → 색 스케일 하단
+        return _jet(np.zeros_like(raw)), vmin, vmax
+
+    win_lo = vmin + (lo / 100.0) * span
+    win_hi = vmin + (hi / 100.0) * span
+    norm = np.clip((raw - win_lo) / (win_hi - win_lo), 0.0, 1.0)
+    return _jet(norm), vmin, vmax
