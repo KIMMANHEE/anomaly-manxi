@@ -2,6 +2,7 @@ import ChatPanel from "./components/ChatPanel";
 import HeatmapViewer from "./components/HeatmapViewer";
 import ImageViewer from "./components/ImageViewer";
 import RoiViewer from "./components/RoiViewer";
+import SubpixelViewer from "./components/SubpixelViewer";
 
 export default function App() {
   return (
@@ -13,7 +14,7 @@ export default function App() {
       <div className="app-grid">
         <div className="col col-left">
           <ImageViewer slot="inspection" title="검사 이미지 (좌측 상단)" />
-          <ImageViewer slot="training" title="학습 이미지 (좌측 하단)" />
+          <SubpixelViewer title="학습 이미지 (좌측 하단)" />
         </div>
         <div className="col col-center">
           <ChatPanel />
