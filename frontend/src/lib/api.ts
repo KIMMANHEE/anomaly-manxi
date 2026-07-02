@@ -150,6 +150,38 @@ export async function postDetect(
   return r.json();
 }
 
+// ---------- Subpixel 연산(/api/subpixel) ----------
+export interface SubpixelOp {
+  id: string;
+  label: string;
+}
+
+export interface SubpixelResult {
+  data_url: string;
+  width: number;
+  height: number;
+  op: string;
+  elapsed_ms: number;
+}
+
+export async function getSubpixelOps(): Promise<{ ops: SubpixelOp[]; default: string }> {
+  const r = await fetch("/api/subpixel/ops");
+  if (!r.ok) throw new Error(`subpixel/ops 실패: ${r.status}`);
+  return r.json();
+}
+
+export async function computeSubpixel(file: File, op: string): Promise<SubpixelResult> {
+  const fd = new FormData();
+  fd.append("image", file, file.name);
+  fd.append("op", op);
+  const r = await fetch("/api/subpixel", { method: "POST", body: fd });
+  if (!r.ok) {
+    const detail = await r.json().catch(() => ({}));
+    throw new Error(detail.detail || `subpixel 실패: ${r.status}`);
+  }
+  return r.json();
+}
+
 // ---------- 학습 콘솔(/api/train) ----------
 export type TrainEngine = "efficient_ad" | "sam2_refiner";
 
