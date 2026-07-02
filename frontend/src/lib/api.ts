@@ -161,6 +161,10 @@ export interface SubpixelResult {
   width: number;
   height: number;
   op: string;
+  min_pct: number;
+  max_pct: number;
+  vmin: number;
+  vmax: number;
   elapsed_ms: number;
 }
 
@@ -170,10 +174,17 @@ export async function getSubpixelOps(): Promise<{ ops: SubpixelOp[]; default: st
   return r.json();
 }
 
-export async function computeSubpixel(file: File, op: string): Promise<SubpixelResult> {
+export async function computeSubpixel(
+  file: File,
+  op: string,
+  minPct = 0,
+  maxPct = 100,
+): Promise<SubpixelResult> {
   const fd = new FormData();
   fd.append("image", file, file.name);
   fd.append("op", op);
+  fd.append("min_pct", String(minPct));
+  fd.append("max_pct", String(maxPct));
   const r = await fetch("/api/subpixel", { method: "POST", body: fd });
   if (!r.ok) {
     const detail = await r.json().catch(() => ({}));
